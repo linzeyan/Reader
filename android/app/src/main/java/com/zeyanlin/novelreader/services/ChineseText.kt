@@ -73,11 +73,25 @@ object ChineseText {
      */
     fun rendered(text: String, script: ChineseScript): String {
         if (script.depth == ChineseScript.Depth.OFF || text.none { isHan(it) }) return text
+        val converted = converted(text, script)
+        return if (script.target == ChineseScript.Target.TRADITIONAL) corrected(converted) else converted
+    }
+
+    private fun converted(text: String, script: ChineseScript): String {
         if (script.depth == ChineseScript.Depth.PHRASES) {
             reread(text, script.target)?.let { if (it.length == text.length) return it }
         }
         val mapped = converter(script.target, phrases = false)?.convert(text) ?: return text
         return if (mapped.length == text.length) mapped else text
+    }
+
+    internal fun corrected(text: String): String {
+        val fixed = corrections?.convert(text) ?: return text
+        return if (fixed.length == text.length) fixed else text
+    }
+
+    private val corrections: Converter? by lazy {
+        synchronized(this) { dictionary("TWCorrections")?.let { Converter(it, listOf(listOf(it))) } }
     }
 
     /** Loads the phrase dictionaries off the main thread, if that is the tier in force. */

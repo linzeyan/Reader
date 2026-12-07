@@ -93,7 +93,11 @@ enum ChineseText {
     /// highlight in the chapter by one character is not.
     static func rendered(_ text: String, in script: ChineseScript) -> String {
         guard script.depth != .off, text.unicodeScalars.contains(where: isHan) else { return text }
+        let converted = converted(text, in: script)
+        return script.target == .traditional ? corrected(converted) : converted
+    }
 
+    private static func converted(_ text: String, in script: ChineseScript) -> String {
         if script.depth == .phrases, let phrased = phrased(text, to: script.target),
            phrased.utf16.count == text.utf16.count {
             return phrased
@@ -103,6 +107,46 @@ enum ChineseText {
               mapped.utf16.count == text.utf16.count
         else { return text }
         return mapped
+    }
+
+    private static let corrections: [String: String] = {
+        guard let url = Bundle.main.url(forResource: "TWCorrections", withExtension: "txt"),
+              let table = try? String(contentsOf: url, encoding: .utf8)
+        else { return [:] }
+        var entries: [String: String] = [:]
+        for line in table.split(separator: "\n") {
+            let fields = line.split(separator: "\t")
+            guard fields.count == 2, fields[0].utf16.count == fields[1].utf16.count else { continue }
+            entries[String(fields[0])] = String(fields[1])
+        }
+        return entries
+    }()
+    private static let correctionStarts = Set(corrections.keys.compactMap(\.first))
+    private static let longestCorrection = corrections.keys.map(\.count).max() ?? 0
+
+    static func corrected(_ text: String) -> String {
+        let characters = Array(text)
+        guard characters.contains(where: correctionStarts.contains) else { return text }
+        var out = ""
+        var at = 0
+        while at < characters.count {
+            var matched = false
+            if correctionStarts.contains(characters[at]) {
+                for length in stride(from: min(longestCorrection, characters.count - at), through: 1, by: -1) {
+                    if let replacement = corrections[String(characters[at..<at + length])] {
+                        out += replacement
+                        at += length
+                        matched = true
+                        break
+                    }
+                }
+            }
+            if !matched {
+                out.append(characters[at])
+                at += 1
+            }
+        }
+        return out
     }
 
     /// Loads the phrase dictionaries off the main thread, if that is the tier in force.

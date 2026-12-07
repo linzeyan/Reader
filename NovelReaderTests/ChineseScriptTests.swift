@@ -90,6 +90,29 @@ final class ChineseScriptTests: XCTestCase {
         }
     }
 
+    /// Words a reader reported wrong in a book: neither OpenCC nor ICU can tell 斗 from 鬥 or
+    /// a surname 于 from 於 without them, and a site that converted for us may already have
+    /// picked the wrong one. The second half is what the table must not take: the same
+    /// characters inside a longer word that is right as it is.
+    func test_regression_fb20261207a_fixesWordsBothTiersGetWrong() {
+        let served = [
+            "北斗七星": "北斗七星", "北鬥七星": "北斗七星",
+            "步罡踏斗": "步罡踏斗", "斗罡": "斗罡", "跟斗云": "跟斗雲", "筋斗云": "筋斗雲",
+            "只嫌": "只嫌", "隻嫌": "只嫌",
+            "姓于的": "姓于的", "姓余": "姓余", "余华说": "余華說",
+            "征战": "征戰", "南征北战": "南征北戰", "镋": "钂", "鎲": "钂",
+            "五脏": "五臟", "五髒": "五臟", "内脏": "內臟", "脏腑": "臟腑", "肾脏": "腎臟",
+            "百姓于是": "百姓於是", "其余华山弟子": "其餘華山弟子",
+        ]
+        for depth in [ChineseScript.Depth.characters, .phrases] {
+            for (text, expected) in served {
+                XCTAssertEqual(ChineseText.rendered(text, in: script(depth, .traditional)), expected, "\(depth)")
+            }
+        }
+        XCTAssertEqual(ChineseText.corrected("南北鬥爭"), "南北鬥爭")
+        XCTAssertEqual(ChineseText.rendered("北斗七星", in: script(.characters, .simplified)), "北斗七星")
+    }
+
     func testLeavesTextWithNoChineseInItUntouched() {
         let english = "Chapter 17 — The Crossing"
         XCTAssertEqual(ChineseText.rendered(english, in: script(.phrases, .traditional)), english)

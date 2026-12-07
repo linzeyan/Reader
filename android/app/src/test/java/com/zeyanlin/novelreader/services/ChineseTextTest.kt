@@ -80,6 +80,38 @@ class ChineseTextTest {
         assertEquals(correct, ChineseText.rendered(correct, phrases))
     }
 
+    /** The iOS case of the same name: words a reader reported, and the longer words around them that are right. */
+    @Test
+    fun fixesWordsBothTiersGetWrong() {
+        val served = mapOf(
+            "北斗七星" to "北斗七星", "北鬥七星" to "北斗七星",
+            "步罡踏斗" to "步罡踏斗", "斗罡" to "斗罡", "跟斗云" to "跟斗雲", "筋斗云" to "筋斗雲",
+            "只嫌" to "只嫌", "隻嫌" to "只嫌",
+            "姓于的" to "姓于的", "姓余" to "姓余", "余华说" to "余華說",
+            "征战" to "征戰", "南征北战" to "南征北戰", "镋" to "钂", "鎲" to "钂",
+            "五脏" to "五臟", "五髒" to "五臟", "内脏" to "內臟", "脏腑" to "臟腑", "肾脏" to "腎臟",
+            "百姓于是" to "百姓於是", "其余华山弟子" to "其餘華山弟子",
+        )
+        for (depth in listOf(Depth.CHARACTERS, Depth.PHRASES)) {
+            for ((text, expected) in served) {
+                assertEquals("$depth: $text", expected, ChineseText.rendered(text, ChineseScript(depth, Target.TRADITIONAL)))
+            }
+        }
+        assertEquals("南北鬥爭", ChineseText.corrected("南北鬥爭"))
+        assertEquals("北斗七星", ChineseText.rendered("北斗七星", ChineseScript(Depth.CHARACTERS, Target.SIMPLIFIED)))
+    }
+
+    /** One table for both apps, and every entry as long as what it replaces, or a reading position slides. */
+    @Test
+    fun correctionTableIsTheIOSOneAndKeepsLengths() {
+        val shared = java.io.File("../../NovelReader/Services/TWCorrections.txt").readText()
+        assertEquals(shared, resource("TWCorrections.txt"))
+        for (line in shared.lines().filter { it.isNotEmpty() }) {
+            val (key, value) = line.split('\t')
+            assertEquals(line, key.length, value.length)
+        }
+    }
+
     @Test
     fun leavesTextWithNoChineseInItUntouched() {
         val english = "Chapter 17 — The Crossing"
