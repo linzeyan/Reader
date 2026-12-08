@@ -35,6 +35,14 @@ class SearchServiceTest {
         URI(url)
     }
 
+    // hetubook sends a search with no Referer back to its home page, whose recommendations then
+    // read as the results of every query; a search typed into the site's own box comes from there.
+    @Test
+    fun aSearchComesFromTheSitesHomePage() {
+        val url = SearchService.getSearchURL(search("https://www.hetubook.com/search/?keyword={query}"), "龍族")
+        assertEquals("https://www.hetubook.com/", SearchService.origin(url))
+    }
+
     // An all-sites search has to say which sources it could not ask, not report "nothing found".
     @Test
     fun aRuleWithoutSearchIsRefused() {

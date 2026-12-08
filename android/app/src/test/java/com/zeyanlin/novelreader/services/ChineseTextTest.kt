@@ -90,6 +90,7 @@ class ChineseTextTest {
             "姓于的" to "姓于的", "姓余" to "姓余", "余华说" to "余華說",
             "征战" to "征戰", "南征北战" to "南征北戰", "镋" to "钂", "鎲" to "钂",
             "五脏" to "五臟", "五髒" to "五臟", "内脏" to "內臟", "脏腑" to "臟腑", "肾脏" to "腎臟",
+            "南斗" to "南斗", "南斗星君" to "南斗星君", "斗宿" to "斗宿", "南鬥六星" to "南斗六星",
             "百姓于是" to "百姓於是", "其余华山弟子" to "其餘華山弟子",
         )
         for (depth in listOf(Depth.CHARACTERS, Depth.PHRASES)) {
@@ -98,6 +99,7 @@ class ChineseTextTest {
             }
         }
         assertEquals("南北鬥爭", ChineseText.corrected("南北鬥爭"))
+        assertEquals("江南鬥法", ChineseText.corrected("江南鬥法"))
         assertEquals("北斗七星", ChineseText.rendered("北斗七星", ChineseScript(Depth.CHARACTERS, Target.SIMPLIFIED)))
     }
 

@@ -87,6 +87,20 @@ final class FetchIdentityTests: XCTestCase {
         XCTAssertNil(request.value(forHTTPHeaderField: "Referer"))
     }
 
+    /// hetubook sends a search with no referrer back to its home page, and the home page's
+    /// recommended books then read as the results of every query. A search typed into the
+    /// site's own box comes from its home page, so that is what a search says it came from.
+    func test_regression_fb20261208a_aSearchComesFromTheSitesHomePage() {
+        let search = SiteRule.Search(
+            method: .get, url: "https://www.hetubook.com/search/?keyword={query}",
+            queryField: "", resultContainer: nil, resultLinkSelector: "a",
+            resultTitleSelector: nil, resultAuthorSelector: nil, resultCoverSelector: nil
+        )
+        let url = SearchService.getSearchURL(search, query: "龍族")!
+        let request = WebFetcher.request(for: url, comingFrom: SearchService.origin(of: url))
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Referer"), "https://www.hetubook.com/")
+    }
+
     func testTheFirstPageOfASessionHasNowhereToHaveComeFrom() {
         let url = URL(string: "https://www.69shuba.com/book/12345.htm")!
         XCTAssertNil(

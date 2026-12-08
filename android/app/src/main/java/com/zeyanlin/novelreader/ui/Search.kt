@@ -40,6 +40,7 @@ import com.zeyanlin.novelreader.App
 import com.zeyanlin.novelreader.services.FullTextExcerpt
 import com.zeyanlin.novelreader.services.LibrarySearch
 import com.zeyanlin.novelreader.services.LibraryTextHit
+import com.zeyanlin.novelreader.services.SearchRanking
 import com.zeyanlin.novelreader.services.SearchResult
 import com.zeyanlin.novelreader.services.SiteSearchOutcome
 import com.zeyanlin.novelreader.siterules.SiteRule
@@ -77,6 +78,10 @@ fun SearchScreen() {
     var outcomes by rememberSaveable(stateSaver = outcomesSaver) { mutableStateOf(emptyList<SiteSearchOutcome>()) }
     var pending by remember { mutableStateOf(emptyList<SiteRule>()) }
     var job by remember { mutableStateOf<Job?>(null) }
+    var retryJob by remember { mutableStateOf<Job?>(null) }
+    var searchedQuery by rememberSaveable { mutableStateOf("") }
+    var wallSite by remember { mutableStateOf<String?>(null) }
+    val challenge by app.challenge.collectAsState()
     var adding by remember { mutableStateOf(emptySet<String>()) }
     var picking by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
@@ -94,8 +99,11 @@ fun SearchScreen() {
         // Down with the keyboard, as iOS does on submit: the results are what comes next.
         focusManager.clearFocus()
         job?.cancel()
+        retryJob?.cancel()
+        wallSite = null
         outcomes = emptyList()
         searched = true
+        searchedQuery = trimmed
         pending = if (site == null) searchable else searchable.filter { it.id == site }
         val rules = pending
         job = scope.launch {
@@ -108,6 +116,33 @@ fun SearchScreen() {
                 pending = emptyList()
             }
         }
+    }
+
+    fun retry(siteId: String) {
+        val rule = searchable.firstOrNull { it.id == siteId } ?: return
+        val asked = searchedQuery
+        if (asked.isEmpty()) return
+        outcomes = outcomes.filter { it.siteId != siteId }
+        pending = pending + rule
+        retryJob?.cancel()
+        retryJob = scope.launch {
+            try {
+                app.search.searchAll(asked, listOf(rule)).collect { outcome ->
+                    if (asked != searchedQuery) return@collect
+                    outcomes = outcomes.filter { it.siteId != siteId } + outcome
+                    pending = pending.filter { it.id != siteId }
+                }
+            } finally {
+                pending = pending.filter { it.id != siteId }
+            }
+        }
+    }
+
+    LaunchedEffect(challenge == null) {
+        val site = wallSite ?: return@LaunchedEffect
+        if (challenge != null) return@LaunchedEffect
+        wallSite = null
+        retry(site)
     }
 
     fun add(result: SearchResult) {
@@ -130,6 +165,8 @@ fun SearchScreen() {
         if (mode == searchedMode) return@LaunchedEffect
         searchedMode = mode
         job?.cancel()
+        retryJob?.cancel()
+        wallSite = null
         outcomes = emptyList()
         pending = emptyList()
         searched = false
@@ -211,18 +248,22 @@ fun SearchScreen() {
             gap(20.dp)
             item { Cell(Edge.ONLY) { Text("輸入關鍵字後按鍵盤上的搜尋。", style = Type.footnote, color = p.secondary) } }
         }
-        for (outcome in outcomes) {
+        val ranked = outcomes.withIndex()
+            .sortedWith(compareBy({ SearchRanking.tier(it.value) }, { it.index }))
+            .map { it.value }
+        for (outcome in ranked) {
             header(outcome.siteName, key = "site:${outcome.siteId}")
             when {
                 outcome.failure != null -> item(key = "failure:${outcome.siteId}") {
                     // A check or a sign-in is the reader's to clear; once it is, searching again goes
                     // through. Loaded again first: the sites searched after this one have since had the web view.
-                    val challenge = outcome.challenge
+                    val wall = outcome.challenge
                     Cell(
                         Edge.ONLY, chevron = false,
-                        onClick = challenge?.let {
+                        onClick = wall?.let {
                             {
                                 app.fetcher.webView.loadUrl(it)
+                                wallSite = outcome.siteId
                                 app.challenge.value = App.Challenge(it, "App 正在搜尋「${outcome.siteName}」。", outcome.signIn)
                             }
                         },

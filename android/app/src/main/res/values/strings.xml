@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">書房</string>
+    <string name="shortcut_continue_reading">Continue Reading</string>
+    <string name="shortcut_continue_reading_long">Opens the book you were last reading, where you left off.</string>
 </resources>

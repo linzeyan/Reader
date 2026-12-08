@@ -285,13 +285,14 @@ final class WebFetcher: NSObject {
         signIn: SiteRule.SignIn? = nil,
         waitingFor selector: String? = nil,
         readyWhen ready: String? = nil,
+        comingFrom origin: URL? = nil,
         timeout: Duration = .seconds(30)
     ) async throws -> T {
         try await serialised {
             try await self.navigate(
                 timeout: timeout, in: self.webView, settlingWhenReadable: true, readyWhen: ready
             ) {
-                self.webView.load(self.request(for: url))
+                self.webView.load(self.request(for: url, comingFrom: origin))
             }
             try await self.failIfChallenged()
             try await self.failIfTurnedAway(by: signIn, timeout: timeout)
@@ -348,9 +349,9 @@ final class WebFetcher: NSObject {
     /// Same host only, and never the page to itself. A referrer carried across sites is
     /// not politeness — it is telling one site what the reader was doing on another.
     /// `ImageFetcher` has sent one all along; the pages themselves did not.
-    private func request(for url: URL) -> URLRequest {
+    private func request(for url: URL, comingFrom origin: URL? = nil) -> URLRequest {
         defer { cameFrom = url }
-        return Self.request(for: url, comingFrom: cameFrom)
+        return Self.request(for: url, comingFrom: origin ?? cameFrom)
     }
 
     /// Not private so a test can pin the same-host rule. A referrer that leaks across

@@ -12,21 +12,22 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.random.Random
 
 /**
- * Downloads chapters one at a time, politely — the iOS `DownloadManager`, ported rule for rule.
+ * Downloads chapters one at a time per site, politely — the iOS `DownloadManager`, ported rule for rule.
  *
- * One web view, so one chapter at a time. Hosts sit behind Cloudflare, so requests are paced
- * and a challenged host is stepped away from rather than retried. A paused queue keeps its
- * work, and the work outlives the process through [DownloadQueueStore] — written when the queue
- * gains work and when it comes to rest, never per chapter: the chapters already stored are the
- * truth for what is finished, so the file only has to be a superset of what is left.
+ * Hosts sit behind Cloudflare, so requests are paced and a challenged host is stepped away from
+ * rather than retried. A paused queue keeps its work, and the work outlives the process through
+ * [DownloadQueueStore] — written when the queue gains work and when it comes to rest, never per
+ * chapter: the chapters already stored are the truth for what is finished, so the file only has
+ * to be a superset of what is left.
  *
- * Books queue in the order they were asked for, and the queue works on the first one free to
- * go; a held book keeps its place and is stepped over. A wall holds every book on its host
- * (the next would only meet it again) and is put to the reader only once nothing else can go,
- * because the verification sheet takes the one web view.
+ * Books queue in the order they were asked for. Each site has a lane, with a fetcher of its own,
+ * that works on the first of its site's books free to go; a held book keeps its place and is
+ * stepped over. A wall holds every book on its host (the next would only meet it again) and is
+ * put to the reader only once nothing else can go.
  *
  * Everything runs on [scope]'s dispatcher — the main thread in the app — which is what lets
  * the state be read and changed without locks, as iOS's `@MainActor` does.
@@ -35,11 +36,7 @@ class DownloadManager(
     private val scope: CoroutineScope,
     private val pacer: RequestPacer,
     private val queueStore: DownloadQueueStore,
-    /**
-     * Fetches one chapter and stores it, answering how many of its pages the site would not give
-     * up — always 0 for a novel. A parameter so a test can stand in for the site.
-     */
-    private val download: suspend (Book, SiteRule, Chapter) -> Int,
+    private val openLane: (host: String) -> Fetcher,
     /** The longer pause between blocks of chapters; see [restIsDue]. */
     private val rest: suspend () -> Unit = { delay(Random.nextLong(15_000, 45_001)) },
     /**
@@ -49,6 +46,10 @@ class DownloadManager(
      */
     private val trace: (String) -> Unit = {},
 ) {
+    data class Fetched(val pages: Int?, val missing: Int)
+
+    class Fetcher(val download: suspend (Book, SiteRule, Chapter) -> Fetched, val close: () -> Unit = {})
+
     enum class Status {
         IDLE,
         RUNNING,
@@ -72,6 +73,7 @@ class DownloadManager(
         val rule: SiteRule,
         /** Not yet fetched, in order. */
         val remaining: List<Chapter>,
+        val failed: List<Chapter> = emptyList(),
         val completed: Int = 0,
         val total: Int = remaining.size,
         val hold: Hold? = null,
@@ -84,17 +86,14 @@ class DownloadManager(
         val fraction: Float get() = if (total > 0) completed.toFloat() / total else 0f
     }
 
-    /**
-     * A verification a held host is waiting on. [reload]: the web view has moved on since. [signIn]:
-     * the site wants the reader signed in, and [url] is its form — the same hold, other words.
-     */
-    data class Wall(val url: String, val bookName: String, val reload: Boolean = false, val signIn: Boolean = false)
+    /** A verification a held host is waiting on. [signIn]: the site wants the reader signed in, and [url] is its form. */
+    data class Wall(val url: String, val bookName: String, val signIn: Boolean = false)
 
     data class State(
         val status: Status = Status.IDLE,
         /** Every queued book, in the order asked for. A finished book leaves. */
         val jobs: List<Job> = emptyList(),
-        val activeBookId: String? = null,
+        val activeBookIds: Set<String> = emptySet(),
         /** Why the whole queue stopped, when something other than a book stopped it. */
         val lastError: String? = null,
         /** Counts chapters as they land, for screens that redraw their chapter list when one does. */
@@ -106,15 +105,17 @@ class DownloadManager(
 
         /** Whether the queue is stopped with a book free to go — what a resume would start. */
         val canResume: Boolean get() = status == Status.PAUSED && jobs.any { it.hold == null }
-        val remainingCount: Int get() = jobs.sumOf { it.remaining.size }
+        val remainingCount: Int get() = jobs.sumOf { it.remaining.size + it.failed.size }
 
         fun job(bookId: String): Job? = jobs.firstOrNull { it.id == bookId }
+
+        fun isDownloading(bookId: String): Boolean = bookId in activeBookIds
 
         /** The line under a book's progress bar, or null when the bar says it all. */
         fun describe(job: Job): String? = when {
             job.hold == Hold.PAUSED -> job.note ?: "已暫停"
             job.hold == Hold.WALL -> "需要驗證。先下載其他書，完成後會請你驗證。"
-            job.id == activeBookId && isBusy -> job.note
+            isDownloading(job.id) && isBusy -> job.note
             isBusy -> "等待中"
             else -> lastError ?: "已暫停"
         }
@@ -128,26 +129,34 @@ class DownloadManager(
             mutableState.value = value
         }
 
+    private class Lane(var bookId: String, val token: Int, val fetcher: Fetcher) {
+        var task: Task? = null
+        var failureStreak = 0
+        var chaptersUntilRest = sampleRestBlock()
+    }
+
+    private val lanes = LinkedHashMap<String, Lane>()
+    private var laneToken = 0
+
     /** The wall held books are waiting on, kept back until nothing else can go. */
     private var wall: Wall? = null
-    private var task: Task? = null
-
-    /** Chapters failed since the last one landed: a streak, not a total. */
-    private var failureStreak = 0
     private var draining = false
     private var drainReason: String? = null
     private var onStopped: (() -> Unit)? = null
 
-    /** Which run the queue is on, so a cancelled run's cleanup cannot release its replacement's drain. */
-    private var runToken = 0
-
-    /** Chapters left before the run takes a longer rest. */
-    private var chaptersUntilRest = 0
-
-    private val activeIndex: Int? get() = s.activeBookId?.let(::index)
-    private val activeJob: Job? get() = activeIndex?.let { s.jobs[it] }
-
     private fun index(bookId: String) = s.jobs.indexOfFirst { it.id == bookId }.takeIf { it >= 0 }
+
+    private fun laneIndex(host: String) = lanes[host]?.let { index(it.bookId) }
+
+    private fun laneJob(host: String) = laneIndex(host)?.let { s.jobs[it] }
+
+    private fun laneHost(bookId: String) = lanes.entries.firstOrNull { it.value.bookId == bookId }?.key
+
+    private fun isCurrent(host: String, token: Int) = lanes[host]?.token == token
+
+    private fun publishLanes() {
+        s = s.copy(activeBookIds = lanes.values.map { it.bookId }.toSet())
+    }
 
     private fun jobs(change: (MutableList<Job>) -> Unit) {
         s = s.copy(jobs = s.jobs.toMutableList().also(change))
@@ -166,18 +175,22 @@ class DownloadManager(
         trace("dl start n=${pending.size} of=${chapters.size} books=${s.jobs.size}")
         val i = index(book.id)
         if (i != null) {
-            if (book.id == s.activeBookId && s.isBusy) {
+            if (s.isDownloading(book.id) && s.isBusy) {
                 // Appended only: the head is the chapter on the wire.
                 job(i) {
-                    val merged = merge(pending, it.remaining)
+                    val failedIds = it.failed.map { c -> c.id }.toSet()
+                    val merged = merge(pending.filter { c -> c.id !in failedIds }, it.remaining)
                     it.copy(remaining = merged, total = it.total + merged.size - it.remaining.size)
                 }
             } else {
                 // Against the catalog it was tapped with, so chapters landed since drop out.
                 val landed = chapters.filter { it.downloadedAt != null }.map { it.id }.toSet()
                 job(i) {
-                    val merged = merge(pending, it.remaining.filter { c -> c.id !in landed })
-                    it.copy(remaining = merged, total = it.completed + merged.size, hold = null, note = null, retryingWall = false)
+                    val merged = merge(pending, (it.failed + it.remaining).filter { c -> c.id !in landed })
+                    it.copy(
+                        remaining = merged, failed = emptyList(), total = it.completed + merged.size,
+                        hold = null, note = null, retryingWall = false,
+                    )
                 }
                 if (s.jobs[i].remaining.isEmpty()) jobs { it.removeAt(i) }
             }
@@ -185,7 +198,7 @@ class DownloadManager(
             jobs { it += Job(book, rule, pending) }
         }
         if (s.isBusy) {
-            persistQueue()
+            startLanes()
         } else {
             s = s.copy(lastError = null)
             run()
@@ -206,7 +219,7 @@ class DownloadManager(
     /** Stops the whole queue, every book keeping its place. [reason] is said where failures are. */
     fun pause(reason: String? = null) {
         trace("dl pause left=${s.remainingCount} auto=${if (reason == null) 0 else 1}")
-        stopRun()
+        stopLanes()
         if (s.jobs.isNotEmpty()) s = s.copy(status = Status.PAUSED)
         if (reason != null) s = s.copy(lastError = reason)
         clearDrain()
@@ -216,10 +229,13 @@ class DownloadManager(
     /** Holds one book where it is; the books behind it go first. */
     fun pauseBook(bookId: String) {
         val i = index(bookId) ?: return
+        trace("dl pause book left=${s.jobs[i].remaining.size}")
         job(i) { it.copy(hold = Hold.PAUSED, note = null) }
-        if (bookId == s.activeBookId && s.isBusy) {
-            stopRun()
-            run()
+        val host = laneHost(bookId)
+        if (host != null && s.isBusy) {
+            stopLane(host)
+            startLanes()
+            settleIfNoLanes()
         } else {
             persistQueue()
         }
@@ -228,9 +244,10 @@ class DownloadManager(
     /** Lets a held book go again, at its own place, and sets a stopped queue going. */
     fun resumeBook(bookId: String) {
         val i = index(bookId) ?: return
+        trace("dl resume book left=${s.jobs[i].remaining.size}")
         job(i) { it.copy(hold = null, note = null, retryingWall = false) }
         if (s.isBusy) {
-            persistQueue()
+            startLanes()
         } else {
             s = s.copy(lastError = null)
             run()
@@ -246,7 +263,7 @@ class DownloadManager(
     }
 
     /**
-     * Stops after the chapter already on the wire rather than throwing it away — for leaving
+     * Stops after the chapters already on the wire rather than throwing them away — for leaving
      * the app. [onStopped] runs once the queue is at rest; at once when nothing is running.
      */
     fun stopAfterCurrentChapter(reason: String?, onStopped: () -> Unit = {}) {
@@ -269,6 +286,7 @@ class DownloadManager(
         if (!draining) return
         trace("dl drain withdrawn left=${s.remainingCount}")
         clearDrain()
+        startLanes()
     }
 
     /**
@@ -276,11 +294,12 @@ class DownloadManager(
      * unsolved, the retry meets the wall again and [hitWall] gives up on the host for now.
      */
     fun retryAfterWall() {
+        trace("dl wall retry")
         s = s.copy(pendingChallenge = null)
         wall = null
         jobs { list -> list.replaceAll { if (it.hold == Hold.WALL) it.copy(hold = null, note = null, retryingWall = true) else it } }
         if (s.isBusy) {
-            persistQueue()
+            startLanes()
         } else {
             s = s.copy(lastError = null)
             run()
@@ -289,7 +308,8 @@ class DownloadManager(
 
     /** Empties the whole queue. */
     fun cancel() {
-        stopRun()
+        if (s.remainingCount > 0) trace("dl cancel left=${s.remainingCount}")
+        stopLanes()
         s = s.copy(jobs = emptyList(), pendingChallenge = null, status = Status.IDLE)
         wall = null
         pacer.reset()
@@ -297,18 +317,21 @@ class DownloadManager(
         persistQueue()
     }
 
-    /** Takes one book out; when it was the one downloading, the next free book carries on. */
+    /** Takes one book out; when it was the one downloading, its site's next free book carries on. */
     fun cancelBook(bookId: String) {
         val i = index(bookId) ?: return
+        trace("dl cancel book left=${s.jobs[i].remaining.size}")
+        val host = laneHost(bookId)
         jobs { it.removeAt(i) }
         if (s.jobs.none { it.hold == Hold.WALL }) wall = null
         when {
-            bookId == s.activeBookId && s.isBusy -> {
-                stopRun()
-                run()
+            host != null && s.isBusy -> {
+                stopLane(host)
+                startLanes()
+                settleIfNoLanes()
             }
             s.jobs.isEmpty() -> {
-                stopRun()
+                stopLanes()
                 s = s.copy(status = Status.IDLE)
                 persistQueue()
             }
@@ -316,105 +339,137 @@ class DownloadManager(
         }
     }
 
-    private fun stopRun() {
-        task?.cancel()
-        task = null
-        s = s.copy(activeBookId = null)
+    private fun stopLane(host: String) {
+        lanes.remove(host)?.task?.cancel()
+        publishLanes()
+    }
+
+    private fun stopLanes() {
+        for (host in lanes.keys.toList()) stopLane(host)
+    }
+
+    private fun settleIfNoLanes() {
+        if (lanes.isNotEmpty() || !s.isBusy) return
+        settle(if (draining) drainReason else null)
+        clearDrain()
     }
 
     // The queue
 
     private fun run() {
-        // A drain and a failure streak belong to the run they were met in; resuming is the
-        // reader saying they have dealt with whatever stopped it.
+        // A drain belongs to the run it was met in.
         clearDrain()
-        failureStreak = 0
-        chaptersUntilRest = sampleRestBlock()
-        // Not while the sheet is up: it has the web view.
-        if (s.pendingChallenge != null || !pickNext()) {
-            settle()
-            return
-        }
-        s = s.copy(status = Status.RUNNING)
-        persistQueue()
-        val token = ++runToken
-        task = scope.launch {
-            try {
-                loop()
-            } finally {
-                if (runToken == token) notifyStopped()
-            }
-        }
+        startLanes()
+        if (lanes.isEmpty()) settle()
     }
 
-    private suspend fun loop() {
+    /** A lane for every site with a book free to go and none running, each starting with a clean streak. */
+    private fun startLanes(except: String? = null) {
+        // Not while the sheet is up: it has the shared web view, whose cookies every lane rides on.
+        if (s.pendingChallenge != null || draining) {
+            persistQueue()
+            return
+        }
+        for (job in s.jobs) {
+            if (lanes.size >= MAX_LANES) break
+            val host = job.rule.host
+            if (job.hold != null || host in lanes || host == except) continue
+            val token = ++laneToken
+            val lane = Lane(job.id, token, openLane(host))
+            lanes[host] = lane
+            trace("dl next n=${job.remaining.size} books=${s.jobs.size} lanes=${lanes.size}")
+            lane.task = scope.launch {
+                try {
+                    runLane(host, token)
+                } finally {
+                    laneEnded(host, token)
+                }
+            }.also { it.invokeOnCompletion { lane.fetcher.close() } }
+        }
+        publishLanes()
+        if (lanes.isNotEmpty()) s = s.copy(status = Status.RUNNING)
+        persistQueue()
+    }
+
+    private suspend fun runLane(host: String, token: Int) {
         while (true) {
             // Read afresh each chapter: the book changes under this loop when one finishes,
             // is paused, or hits a wall.
-            val job = activeJob ?: break
-            val chapter = job.remaining.firstOrNull() ?: break
+            val lane = lanes[host]?.takeIf { it.token == token } ?: return
+            val job = laneJob(host) ?: return
+            val chapter = job.remaining.firstOrNull() ?: return
             try {
-                val missing = download(job.book, job.rule, chapter)
-                noteChapterSucceeded()
-                if (!completeIfStillQueued(chapter)) return
-                wallCleared(job.rule.host)
+                val started = System.nanoTime()
+                val (pages, missing) = lane.fetcher.download(job.book, job.rule, chapter)
+                if (!isCurrent(host, token)) return
+                noteChapterSucceeded(host)
+                if (!completeIfStillQueued(chapter, host)) return
+                wallCleared(host)
                 // Said out loud: a chapter on the device can now be there, readable, and short a
                 // page, and found offline that gap would be a surprise.
                 if (missing > 0) setNote("${chapter.title}：有 $missing 頁取不到，其餘已儲存。", job.id)
-                trace("dl ok left=${s.remainingCount} missing=$missing")
+                val after = String.format(Locale.ROOT, "%.1f", (System.nanoTime() - started) / 1e9)
+                trace("dl ok left=${s.remainingCount} missing=$missing after=$after" + (pages?.let { " pages=$it" } ?: ""))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: WebFetcher.FetchError.NeedsTheUser) {
+                if (!isCurrent(host, token)) return
                 // The chapter stays at the head, so the retry after the sheet is the one that hit it.
                 // A sign-in holds the host too: nothing the queue does alone gets its next chapter.
-                hitWall(Wall(e.url, job.book.shownName, signIn = e is WebFetcher.FetchError.SignInRequired), e)
+                hitWall(Wall(e.url, job.book.shownName, signIn = e is WebFetcher.FetchError.SignInRequired), e, host)
             } catch (e: Exception) {
-                // One unreadable chapter is dropped and reported, but a streak is no longer
-                // about chapters — a clearance that did not take fails every one, and dropping
-                // each in turn eats the queue and calls it finished. So the book is held,
-                // chapters intact, and the books behind it carry on.
-                if (noteChapterFailed()) {
-                    trace("dl streak left=${job.remaining.size}")
-                    holdActive("連續多章下載失敗，已暫停：${describe(e)}")
+                if (!isCurrent(host, token)) return
+                // One unreadable chapter is set aside and reported, but a streak is no longer
+                // about chapters — a clearance that did not take fails every one. So the book is
+                // held, every chapter set aside back in front, and the books behind it carry on.
+                if (noteChapterFailed(host)) {
+                    trace("dl streak left=${job.remaining.size + job.failed.size}")
+                    holdActive("連續多章下載失敗，已暫停：${describe(e)}", host)
                 } else {
-                    if (!completeIfStillQueued(chapter)) return
+                    if (!setAsideIfStillQueued(chapter, host)) return
                     setNote(describe(e), job.id)
                     trace("dl fail left=${s.remainingCount} ${e.javaClass.simpleName}")
                 }
             }
-            if (haltIfDraining()) return
-            // The next book in the same loop rather than through run(), which would clear the
-            // run's drain and failure state at every hand-over.
-            if (!pickNext()) break
-            pacer.pace(activeJob?.rule?.host ?: job.rule.host)
-            if (restIsDue()) {
+            if (draining) return
+            // The site's next book in the same loop, which keeps the lane's rest countdown going.
+            if (!pickNext(host)) return
+            pacer.pace(host)
+            if (restIsDue(host)) {
                 trace("dl rest")
                 rest()
-                if (haltIfDraining()) return
+                if (draining) return
             }
         }
-        settle()
     }
 
-    /** Settles which book the run is on; false when none is free to go. */
-    private fun pickNext(): Boolean {
-        activeIndex?.let { i ->
-            if (s.jobs[i].remaining.isEmpty()) {
-                jobs { it.removeAt(i) }
-                s = s.copy(activeBookId = null)
-            }
+    /** Takes a lane down once its loop is over; nothing when it was already taken down or replaced from outside. */
+    private fun laneEnded(host: String, token: Int) {
+        if (!isCurrent(host, token)) return
+        laneIndex(host)?.let(::retireIfTried)
+        lanes.remove(host)
+        publishLanes()
+        if (!draining) startLanes(except = host)
+        if (lanes.isNotEmpty()) {
+            persistQueue()
+            return
         }
-        activeJob?.let { if (it.hold == null) return true }
-        val next = s.jobs.firstOrNull { it.hold == null }
-        if (next == null) {
-            s = s.copy(activeBookId = null)
-            return false
+        if (draining) trace("dl drained left=${s.remainingCount}")
+        settleIfNoLanes()
+    }
+
+    /** Settles which book a lane is on; false when none of its site's books is free to go. */
+    private fun pickNext(host: String): Boolean {
+        laneIndex(host)?.let(::retireIfTried)
+        laneJob(host)?.let { if (it.hold == null) return true }
+        val next = s.jobs.firstOrNull { it.hold == null && it.rule.host == host } ?: return false
+        lanes[host]?.apply {
+            bookId = next.id
+            // A streak of the last book's failures says nothing about this one.
+            failureStreak = 0
         }
-        s = s.copy(activeBookId = next.id)
-        // A streak of the last book's failures says nothing about this one.
-        failureStreak = 0
-        // Another book means another page in the web view; the wall will not be there by the time the sheet is.
-        wall = wall?.copy(reload = true)
+        publishLanes()
+        trace("dl next n=${next.remaining.size} books=${s.jobs.size} lanes=${lanes.size}")
         persistQueue()
         return true
     }
@@ -424,9 +479,8 @@ class DownloadManager(
      * the reader closed the sheet means the check did not take, so the host's books are paused
      * with the reason instead of the sheet coming straight back.
      */
-    private fun hitWall(request: Wall, error: Exception) {
-        val job = activeJob ?: return
-        val host = job.rule.host
+    private fun hitWall(request: Wall, error: Exception, host: String) {
+        val job = laneJob(host) ?: return
         val gaveUp = job.retryingWall
         trace("dl held signIn=${if (request.signIn) 1 else 0} gaveUp=${if (gaveUp) 1 else 0} left=${job.remaining.size}")
         jobs { list ->
@@ -447,10 +501,27 @@ class DownloadManager(
         jobs { list -> list.replaceAll { if (it.rule.host == host && it.retryingWall) it.copy(retryingWall = false) else it } }
     }
 
-    private fun holdActive(note: String) {
-        val i = activeIndex ?: return
-        job(i) { it.copy(hold = Hold.PAUSED, note = note) }
+    private fun holdActive(note: String, host: String) {
+        val i = laneIndex(host) ?: return
+        job(i) { it.copy(remaining = it.failed + it.remaining, failed = emptyList(), hold = Hold.PAUSED, note = note) }
         persistQueue()
+    }
+
+    /**
+     * A book every chapter of which has been tried leaves the queue — unless some failed: then it
+     * stays, held, with those chapters back in front and how many said, for resume to try again.
+     */
+    private fun retireIfTried(i: Int) {
+        val job = s.jobs[i]
+        if (job.remaining.isNotEmpty()) return
+        if (job.failed.isEmpty()) {
+            jobs { it.removeAt(i) }
+            return
+        }
+        trace("dl kept failed=${job.failed.size}")
+        job(i) {
+            it.copy(remaining = it.failed, failed = emptyList(), hold = Hold.PAUSED, note = "有 ${it.failed.size} 章下載失敗，按繼續再試一次。")
+        }
     }
 
     private fun setNote(note: String, bookId: String) {
@@ -460,8 +531,7 @@ class DownloadManager(
 
     /** Brings the queue to rest; this is also where a kept-back wall is finally put to the reader. */
     private fun settle(reason: String? = null) {
-        task = null
-        s = s.copy(activeBookId = null)
+        stopLanes()
         pacer.reset()
         if (s.jobs.isEmpty()) {
             finish()
@@ -479,20 +549,10 @@ class DownloadManager(
     /** A completed run leaves nothing behind: the progress row exists only while there is progress. */
     private fun finish() {
         trace("dl done")
-        s = s.copy(status = Status.FINISHED, activeBookId = null)
+        s = s.copy(status = Status.FINISHED)
         wall = null
         pacer.reset()
         persistQueue()
-    }
-
-    /** Brings a draining queue to rest; true when the caller must stop. */
-    private fun haltIfDraining(): Boolean {
-        if (!draining) return false
-        trace("dl drained left=${s.remainingCount}")
-        activeIndex?.let { i -> if (s.jobs[i].remaining.isEmpty()) jobs { it.removeAt(i) } }
-        settle(drainReason)
-        clearDrain()
-        return true
     }
 
     /**
@@ -500,8 +560,8 @@ class DownloadManager(
      * pause is written down: a wall or a streak is a judgement about this moment.
      */
     private fun persistQueue() {
-        val books = s.jobs.filter { it.remaining.isNotEmpty() }.map {
-            PersistedDownloadQueue.Entry(it.id, it.remaining.map { c -> c.siteChapterId }, it.hold == Hold.PAUSED && it.note == null)
+        val books = s.jobs.filter { it.remaining.isNotEmpty() || it.failed.isNotEmpty() }.map {
+            PersistedDownloadQueue.Entry(it.id, (it.failed + it.remaining).map { c -> c.siteChapterId }, it.hold == Hold.PAUSED && it.note == null)
         }
         if (books.isEmpty()) queueStore.clear() else queueStore.save(books)
     }
@@ -518,42 +578,55 @@ class DownloadManager(
         callback()
     }
 
-    private fun noteChapterSucceeded() {
-        failureStreak = 0
+    private fun noteChapterSucceeded(host: String) {
+        lanes[host]?.failureStreak = 0
     }
 
-    /** True on the [FAILURE_LIMIT]th failure in a row: the failures have stopped being about chapters. */
-    private fun noteChapterFailed(): Boolean = ++failureStreak >= FAILURE_LIMIT
+    /** True on the [FAILURE_LIMIT]th failure in a row on [host]: the failures have stopped being about chapters. */
+    private fun noteChapterFailed(host: String): Boolean {
+        val lane = lanes[host] ?: return false
+        return ++lane.failureStreak >= FAILURE_LIMIT
+    }
 
     /**
-     * Whether the run has earned its longer pause. The pacer keeps requests from bursting,
+     * Whether [host]'s lane has earned its longer pause. The pacer keeps requests from bursting,
      * but the hosts' WAF still walls a run at around the twentieth chapter; a dozen-odd and a
      * rest keeps the sustained rate from looking like a crawler. Drawn fresh each time, since
      * a rest every Nth chapter on the dot is itself a fingerprint.
      */
-    private fun restIsDue(): Boolean {
-        if (--chaptersUntilRest > 0) return false
-        chaptersUntilRest = sampleRestBlock()
+    private fun restIsDue(host: String): Boolean {
+        val lane = lanes[host] ?: return false
+        if (--lane.chaptersUntilRest > 0) return false
+        lane.chaptersUntilRest = sampleRestBlock()
         return true
     }
 
-    private fun sampleRestBlock() = Random.nextInt(10, 16)
-
     /**
-     * Takes [chapter] off the head of the active book; false when it is no longer there — a
-     * cancel can empty the queue while its fetch is still out.
+     * Takes [chapter] off the head of the book [host]'s lane is on; false when it is no longer
+     * there — a cancel can empty the queue while its fetch is still out.
      */
-    private fun completeIfStillQueued(chapter: Chapter): Boolean {
-        val i = activeIndex ?: return false
+    private fun completeIfStillQueued(chapter: Chapter, host: String): Boolean {
+        val i = laneIndex(host) ?: return false
         if (s.jobs[i].remaining.firstOrNull()?.id != chapter.id) return false
         job(i) { it.copy(remaining = it.remaining.drop(1), completed = it.completed + 1) }
         s = s.copy(landed = s.landed + 1)
         return true
     }
 
+    private fun setAsideIfStillQueued(chapter: Chapter, host: String): Boolean {
+        val i = laneIndex(host) ?: return false
+        if (s.jobs[i].remaining.firstOrNull()?.id != chapter.id) return false
+        job(i) { it.copy(remaining = it.remaining.drop(1), failed = it.failed + it.remaining.first()) }
+        return true
+    }
+
     companion object {
         /** Three, not one: a chapter that will not parse is ordinary on these sites. */
         const val FAILURE_LIMIT = 3
+
+        const val MAX_LANES = 3
+
+        private fun sampleRestBlock() = Random.nextInt(10, 16)
 
         private fun merge(extra: List<Chapter>, queued: List<Chapter>): List<Chapter> {
             val ids = queued.map { it.id }.toSet()

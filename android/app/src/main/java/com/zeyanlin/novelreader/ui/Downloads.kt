@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,9 +74,9 @@ fun ChapterDownloadScreen(bookId: String) {
     var selection by remember { mutableStateOf(emptySet<String>()) }
     var query by remember { mutableStateOf("") }
     var confirmingDelete by remember { mutableStateOf(false) }
-    // Where a long press extends from: the chapter last ticked on its own. Taps keep meaning
-    // one row, because scattered picking is this screen's other job.
-    var anchor by remember { mutableStateOf<String?>(null) }
+    // Where a long press extends from: the chapter last ticked or unticked on its own. Taps keep
+    // meaning one row, because scattered picking is this screen's other job.
+    var anchor by remember { mutableStateOf<RangeAnchor?>(null) }
 
     val b = book ?: return Box(Modifier.fillMaxSize())
     val rule = rules.firstOrNull { it.id == b.siteId }
@@ -88,26 +89,16 @@ fun ChapterDownloadScreen(bookId: String) {
     LaunchedEffect(live) { selection = selection.filterTo(HashSet()) { it in live } }
 
     fun select(new: Set<String>) {
-        // A single fresh tick moves the anchor; a range or "select all" does not. An anchor
-        // that got unticked is gone.
-        val added = new - selection
-        if (added.size == 1) anchor = added.first()
-        if (anchor != null && anchor !in new) anchor = null
+        anchor = anchorAfter(anchor, selection, new)
         selection = new
     }
 
     // Over the filtered rows: with a search narrowing the list, selecting what cannot be seen
     // is how people delete chapters they never chose.
     fun extend(to: Chapter) {
-        val from = filtered.indexOfFirst { it.id == anchor }
-        val end = filtered.indexOfFirst { it.id == to.id }
-        if (from < 0 || end < 0) {
-            selection = selection + to.id
-            anchor = to.id
-            return
-        }
-        selection = selection + filtered.subList(minOf(from, end), maxOf(from, end) + 1).map { it.id }
-        anchor = to.id
+        val result = extendRange(filtered.map { it.id }, anchor, selection, to.id)
+        selection = result.selection
+        anchor = result.anchor
     }
 
     fun start(wanted: List<Chapter>) {
@@ -159,7 +150,7 @@ fun ChapterDownloadScreen(bookId: String) {
                 }
             }
             // A gesture with no affordance is a feature only its author uses.
-            footer("長按章節，可從上一個勾選處連選到該章。")
+            footer("長按章節，可從上一個勾選或取消勾選處連選或連取消到該章。")
         }
         // The queue takes the slot the selection bar leaves, never both: a selection is the
         // reader picking the next thing to queue.
@@ -291,18 +282,36 @@ fun androidx.compose.foundation.lazy.LazyListScope.bookDownloadSection(
 fun ShelfDownloadState(bookId: String) {
     val app = app()
     val p = LocalPalette.current
-    val queue by app.downloads.state.collectAsState()
-    val job = queue.job(bookId) ?: return
+    val queue = app.downloads.state.collectAsState()
+    val line by remember(bookId) { derivedStateOf { shelfLine(queue.value, bookId) } }
     val style = Type.caption2.copy(fontFeatureSettings = TABULAR)
-    when {
-        job.hold == Hold.WALL -> Text("網站驗證", style = style, color = p.orange)
-        job.hold == Hold.PAUSED || !queue.isBusy -> Text("已暫停", style = style, color = p.orange)
-        job.id == queue.activeBookId -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Symbols.ArrowDownCircle, null, Modifier.size(13.dp), tint = p.accent)
+    when (val shown = line) {
+        null -> Unit
+        ShelfLine.Wall -> Text("網站驗證", style = style, color = p.orange)
+        ShelfLine.Paused -> Text("已暫停", style = style, color = p.orange)
+        is ShelfLine.Downloading -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Symbols.ArrowDownCircle, "下載中", Modifier.size(13.dp), tint = p.accent)
             Spacer(Modifier.width(3.dp))
-            Text("${job.completed} / ${job.total}", style = style, color = p.accent)
+            Text("${shown.completed} / ${shown.total}", style = style, color = p.accent)
         }
-        else -> Text("等待中", style = style, color = p.secondary)
+        ShelfLine.Waiting -> Text("等待中", style = style, color = p.secondary)
+    }
+}
+
+private sealed interface ShelfLine {
+    data object Wall : ShelfLine
+    data object Paused : ShelfLine
+    data object Waiting : ShelfLine
+    data class Downloading(val completed: Int, val total: Int) : ShelfLine
+}
+
+private fun shelfLine(queue: DownloadManager.State, bookId: String): ShelfLine? {
+    val job = queue.job(bookId) ?: return null
+    return when {
+        job.hold == Hold.WALL -> ShelfLine.Wall
+        job.hold == Hold.PAUSED || !queue.isBusy -> ShelfLine.Paused
+        queue.isDownloading(job.id) -> ShelfLine.Downloading(job.completed, job.total)
+        else -> ShelfLine.Waiting
     }
 }
 

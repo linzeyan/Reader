@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -20,9 +22,12 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
 /**
@@ -98,13 +103,95 @@ suspend fun LazyListState.autoScroll(speed: () -> Float, held: () -> Boolean) {
     }
 }
 
+class PageTurnClock(private val now: () -> Long, private val turn: suspend () -> Boolean) {
+    var onRanAground: (() -> Unit)? = null
+
+    private var intervalMs: Long? = null
+    val isRunning get() = intervalMs != null
+
+    private var shownAt = 0L
+    private var retryAt: Long? = null
+    private var stalledSince: Long? = null
+    private var held = false
+
+    fun setInterval(seconds: Int?) {
+        val next = seconds?.let { it * 1000L }
+        if (next == intervalMs) return
+        val starting = intervalMs == null
+        intervalMs = next
+        if (next != null && starting) pageArrived()
+    }
+
+    fun hold(down: Boolean) {
+        if (held == down) return
+        held = down
+        if (!down) pageArrived()
+    }
+
+    fun pageArrived() {
+        shownAt = now()
+        retryAt = null
+        stalledSince = null
+    }
+
+    fun due(): Long? {
+        val interval = intervalMs ?: return null
+        return if (held) null else retryAt ?: (shownAt + interval)
+    }
+
+    suspend fun fire(time: Long) {
+        val due = due() ?: return
+        if (time < due) return
+        if (turn()) {
+            shownAt = time
+            retryAt = null
+            stalledSince = null
+            return
+        }
+        val since = stalledSince ?: time
+        stalledSince = since
+        if (time - since >= STALL_LIMIT_MS) {
+            intervalMs = null
+            onRanAground?.invoke()
+            return
+        }
+        retryAt = time + RETRY_MS
+    }
+
+    suspend fun run(interval: () -> Int?, held: () -> Boolean) {
+        setInterval(interval())
+        while (isRunning) {
+            hold(held())
+            val due = due()
+            delay(if (due == null) POLL_MS else (due - now()).coerceIn(0L, POLL_MS))
+            setInterval(interval())
+            fire(now())
+        }
+    }
+
+    companion object {
+        const val STALL_LIMIT_MS = 5_000L
+        const val RETRY_MS = 1_000L
+        const val POLL_MS = 100L
+    }
+}
+
 /**
  * How fast a page moving on its own moves — the iOS `AutoScrollBar`, over the toolbar rather than in
  * the settings sheet: a speed is judged by watching the text go past while it changes.
  */
 @Composable
-fun AutoScrollStrip(value: Int, range: IntRange, onChange: (Int) -> Unit, onTouched: () -> Unit) {
+fun AutoScrollStrip(
+    value: Int,
+    range: IntRange,
+    onChange: (Int) -> Unit,
+    onTouched: () -> Unit,
+    label: String = "捲動速度",
+    readout: String? = null,
+    mirrored: Boolean = false,
+) {
     val p = LocalPalette.current
+    val flip = range.first + range.last
     Row(
         Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 72.dp).fillMaxWidth()
             .shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.12f))
@@ -114,12 +201,23 @@ fun AutoScrollStrip(value: Int, range: IntRange, onChange: (Int) -> Unit, onTouc
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Icon(Symbols.Tortoise, "慢", Modifier.size(18.dp), tint = p.secondary)
-        Box(Modifier.weight(1f).semantics { contentDescription = "捲動速度" }) {
-            IosSlider(value, range, 1, onChange = {
+        Box(
+            Modifier.weight(1f).semantics {
+                contentDescription = label
+                if (readout != null) stateDescription = readout
+            },
+        ) {
+            IosSlider(if (mirrored) flip - value else value, range, 1, onChange = {
                 onTouched()
-                onChange(it)
+                onChange(if (mirrored) flip - it else it)
             })
         }
         Icon(Symbols.Hare, "快", Modifier.size(18.dp), tint = p.secondary)
+        if (readout != null) {
+            Text(
+                readout, Modifier.widthIn(min = 44.dp), style = Type.footnote.copy(fontFeatureSettings = TABULAR),
+                color = p.secondary, textAlign = TextAlign.End, maxLines = 1,
+            )
+        }
     }
 }

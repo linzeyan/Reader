@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -215,6 +216,9 @@ fun homeTab(recent: List<ShelfRow>, shown: Int, preference: HomeScreen) = when (
     HomeScreen.AUTOMATIC -> if (recent.take(shown).any { !it.isFinished }) Tab.RECENT else Tab.LIBRARY
 }
 
+/** The most recent book that can still be opened: one whose chapter the site has dropped is skipped, not offered as the first. */
+fun continuing(recent: List<ShelfRow>): ShelfRow? = recent.firstOrNull { it.chapterIndex != null }
+
 @Composable
 fun Root() {
     val app = app()
@@ -235,12 +239,23 @@ fun Root() {
         nav.shelf()
         app.showShelf.value = false
     }
+    val continueReading by app.continueReading.collectAsState()
+    LaunchedEffect(navigator, continueReading) {
+        val nav = navigator ?: return@LaunchedEffect
+        if (!continueReading) return@LaunchedEffect
+        app.continueReading.value = false
+        continuing(app.library.recent().first())?.let { nav.resume(Route.Reader(it.book.id)) }
+    }
     val challenge by app.challenge.collectAsState()
     Box(Modifier.fillMaxSize()) {
         // The fetcher's web view lives here, full size and covered, so the engine treats it as
         // on screen: a hidden or detached view gets its timers throttled, and a site check
         // stalls on that. The challenge sheet takes it over while it is up.
         if (challenge == null) WebViewHost(app.fetcher.webView, Modifier.fillMaxSize())
+        val helperViews by app.search.helperViews.collectAsState()
+        for (view in helperViews) key(view) { WebViewHost(view, Modifier.fillMaxSize()) }
+        val laneViews by app.laneViews.collectAsState()
+        for (view in laneViews) key(view) { WebViewHost(view, Modifier.fillMaxSize()) }
         Box(Modifier.fillMaxSize().background(p.background))
         navigator?.let { nav ->
             CompositionLocalProvider(LocalNavigator provides nav) { Screens(nav) }

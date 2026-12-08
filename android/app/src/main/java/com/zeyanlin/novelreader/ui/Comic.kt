@@ -362,7 +362,7 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { write(place) }
     DisposableEffect(Unit) { onDispose { write(place) } }
     // Pages moving on their own hold the screen awake whatever keepScreenOn says, for the text reader's reason.
-    ReaderWindow(dark = true, settings.keepScreenOn || autoScrolling)
+    ReaderWindow(dark = true, settings.keepScreenOn || autoScrolling, chrome)
 
     // A pull past the top of the column, which moves nothing but means "the chapter before".
     val pull = remember {

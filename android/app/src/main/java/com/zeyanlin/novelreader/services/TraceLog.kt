@@ -34,8 +34,8 @@ class TraceLog(private val directory: File, on: Boolean, private val stamp: Stri
     // line noted before it, and the instrument is not the load on the paths it measures.
     private val writer = Executors.newSingleThreadExecutor { Thread(it, "trace").apply { isDaemon = true } }
 
-    // Seconds since launch rather than wall clock; the boot line carries the one absolute time.
-    private val startedAt = System.nanoTime()
+    // Seconds since the boot line rather than wall clock; that line carries the one absolute time.
+    @Volatile private var startedAt = System.nanoTime()
 
     init {
         // A launch that finds the switch on is the second half of somebody's evening: it carries on
@@ -60,7 +60,10 @@ class TraceLog(private val directory: File, on: Boolean, private val stamp: Stri
 
     fun size(): Long = writer.submit(Callable { rolled.length() + current.length() }).get()
 
-    private fun begin() = write("      0.0 boot $stamp at=${Instant.now().truncatedTo(ChronoUnit.SECONDS)}\n")
+    private fun begin() {
+        startedAt = System.nanoTime()
+        write("      0.0 boot $stamp at=${Instant.now().truncatedTo(ChronoUnit.SECONDS)}\n")
+    }
 
     private fun write(text: String) = writer.execute {
         directory.mkdirs()

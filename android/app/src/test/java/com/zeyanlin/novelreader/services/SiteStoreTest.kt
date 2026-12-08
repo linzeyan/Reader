@@ -28,6 +28,16 @@ class SiteStoreTest {
         assertTrue(store.rules.value.isEmpty())
     }
 
+    // The iOS case of the same name: importing the same file again changed nothing on screen.
+    @Test
+    fun anImportSaysWhetherItAddedUpdatedOrSkippedARule() {
+        val store = SiteStore(folder.root)
+        assertEquals(SiteStore.Imported.Change.ADDED, store.import(czbooks).change)
+        assertEquals(SiteStore.Imported.Change.UNCHANGED, store.import(czbooks).change)
+        val renamed = czbooks.replaceFirst(Regex("\"name\"\\s*:\\s*\"([^\"]*)\""), "\"name\": \"$1 新\"")
+        assertEquals(SiteStore.Imported.Change.UPDATED, store.import(renamed).change)
+    }
+
     // Each refusal is a rule that would install fine and fail later, where nobody can act on it.
     @Test
     fun rulesThatCannotWorkAreRefusedAtTheDoor() {

@@ -53,6 +53,11 @@ struct RootView: View {
             WebViewHost(webView: env.fetcher.webView, interactive: false, token: hostToken)
                 .frame(width: 1, height: 1)
                 .allowsHitTesting(false)
+            ForEach(env.search.helperViews, id: \.self) { view in
+                WebViewHost(webView: view, interactive: false, token: 0)
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+            }
         }
         .sheet(item: $env.challenge) { challenge in
             ChallengeSheet(

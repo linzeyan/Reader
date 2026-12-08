@@ -105,6 +105,13 @@ data class SiteRule(
 
         /** Whether the extractor hands back chapter ids rather than links to recover them from. */
         val carriesChapterIds: Boolean get() = lines == true || json != null
+
+        val readySelector: String?
+            get() {
+                if (!waitFor.isNullOrEmpty()) return waitFor
+                if (carriesChapterIds || linkSelector.isEmpty() || "," in container || "," in linkSelector) return null
+                return "$container $linkSelector"
+            }
     }
 
     @Serializable

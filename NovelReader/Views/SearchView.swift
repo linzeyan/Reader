@@ -22,6 +22,8 @@ struct SearchView: View {
     @State private var pending: Set<String> = []
     @State private var task: Task<Void, Never>?
     @State private var hasSearched = false
+    @State private var searched = ""
+    @State private var wallSite: String?
     @FocusState private var fieldFocused: Bool
 
     @State private var mode: Mode = .sites
@@ -102,6 +104,11 @@ struct SearchView: View {
             // comic source on a novel title nobody asked them about.
             .onChange(of: env.mediaMode) { _, _ in clear() }
             .onDisappear { task?.cancel() }
+            .onChange(of: env.challenge == nil) { _, cleared in
+                guard cleared, let site = wallSite else { return }
+                wallSite = nil
+                retry(site)
+            }
         }
     }
 
@@ -154,9 +161,15 @@ struct SearchView: View {
                 }
             }
 
-            ForEach(outcomes) { outcome in
+            ForEach(ranked) { outcome in
                 Section {
-                    if let failure = outcome.failure {
+                    if let failure = outcome.failure, WebFetcher.needsTheUser(failure) {
+                        Button { clearWall(failure, on: outcome.siteId) } label: {
+                            Label(message(for: failure), systemImage: "exclamationmark.triangle")
+                                .font(.footnote)
+                                .foregroundStyle(.orange)
+                        }
+                    } else if let failure = outcome.failure {
                         Label(message(for: failure), systemImage: "exclamationmark.triangle")
                             .font(.footnote)
                             .foregroundStyle(.orange)
@@ -187,6 +200,15 @@ struct SearchView: View {
         }
     }
 
+    private var ranked: [SiteSearchOutcome] {
+        outcomes.enumerated()
+            .sorted { a, b in
+                let (ta, tb) = (SearchRanking.tier(of: a.element), SearchRanking.tier(of: b.element))
+                return ta != tb ? ta < tb : a.offset < b.offset
+            }
+            .map(\.element)
+    }
+
     // MARK: - Actions
 
     /// Drops the results and stops whatever is still arriving, back to the state the
@@ -205,6 +227,7 @@ struct SearchView: View {
         task?.cancel()
         outcomes = []
         hasSearched = true
+        searched = trimmed
 
         let rules: [SiteRule]
         switch scope {
@@ -219,6 +242,36 @@ struct SearchView: View {
                 pending.remove(outcome.siteId)
             }
             pending = []
+        }
+    }
+
+    /// The site's page goes into the shared web view, which the sheet shows: the
+    /// search ran in a web view of its own that is gone by now.
+    private func clearWall(_ failure: any Error, on site: String) {
+        let url: URL
+        switch failure {
+        case WebFetcher.FetchError.challengePresented(let wall), WebFetcher.FetchError.signInRequired(let wall):
+            url = wall
+        default:
+            return
+        }
+        env.fetcher.webView.load(URLRequest(url: url))
+        wallSite = site
+        env.report(failure, doing: .search)
+    }
+
+    private func retry(_ site: String) {
+        guard let rule = env.sites.rule(id: site), !searched.isEmpty else { return }
+        outcomes.removeAll { $0.siteId == site }
+        pending.insert(site)
+        let query = searched
+        Task {
+            for await outcome in env.search.searchAll(query, in: [rule]) {
+                guard query == searched else { return }
+                outcomes.removeAll { $0.siteId == site }
+                outcomes.append(outcome)
+                pending.remove(site)
+            }
         }
     }
 

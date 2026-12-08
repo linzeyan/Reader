@@ -9107,6 +9107,30 @@
         }
       }
     },
+    "rules.import.added %lld" : {
+      "comment" : "How many rule files an import installed for the first time.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld added"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已添加 %lld 个"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已加入 %lld 個"
+          }
+        }
+      }
+    },
     "rules.import.error.malformed" : {
       "comment" : "The JSON is not a valid site rule.",
       "extractionState" : "manual",
@@ -9151,6 +9175,102 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法讀取這個檔案。"
+          }
+        }
+      }
+    },
+    "rules.import.failed %lld" : {
+      "comment" : "How many rule files an import could not install; each one is listed on the sources screen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld failed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "失败 %lld 个"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "失敗 %lld 個"
+          }
+        }
+      }
+    },
+    "rules.import.failure %@ %@" : {
+      "comment" : "One rule file that would not install: its file name, then why.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@：%2$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@：%2$@"
+          }
+        }
+      }
+    },
+    "rules.import.unchanged %lld" : {
+      "comment" : "How many rule files an import left alone because the installed rule was already the same.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld skipped (no changes)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过 %lld 个（内容相同）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳過 %lld 個（內容相同）"
+          }
+        }
+      }
+    },
+    "rules.import.updated %lld" : {
+      "comment" : "How many rule files an import used to replace a rule already installed.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld updated"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新 %lld 个"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新 %lld 個"
           }
         }
       }

@@ -105,9 +105,6 @@ class PageMap(private val lines: List<PageLine>, private val height: Float) {
 
     /** Where the text after [page] starts, or null for the last page. */
     fun end(page: Int): PageLine? = starts.getOrNull(page + 1)?.let { lines[it] }
-
-    /** How much of [page] has text on it: a chapter's last page is usually a few lines, not a page's worth. */
-    fun filled(page: Int) = minOf(bottom(page), lines.last().bottom) - top(page)
 }
 
 /**
@@ -215,7 +212,7 @@ fun PagedChapter(
     overlay: @Composable (glyph: (Int) -> Rect?, caretAt: (Offset) -> Int, letGo: () -> Unit) -> Unit,
     /** The sentence being read aloud, when the voice is in this chapter: painted, and its page turned to. */
     spoken: SpokenSentence?,
-    /** Lines a minute when the page is to turn itself, the scrolling reader's pace; null when it is not. */
+    /** Seconds a page is held before it turns itself; null when it is not to, or while the controls hold it. */
     autoTurn: Int?,
     /** An article's title with its date and link, drawn in place of [title]. */
     heading: AnnotatedString? = null,
@@ -232,7 +229,7 @@ fun PagedChapter(
     // A turn a grip asked for: no slide, which would pull the text being aimed at out from under a still finger.
     var still by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 2.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = rememberTextMargin(bodyStyle)).padding(top = 8.dp, bottom = 2.dp)) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val width = constraints.maxWidth
             val height = constraints.maxHeight.toFloat()
@@ -379,14 +376,14 @@ fun PagedChapter(
                 onPosition(p.coerceAtLeast(0), if (p < 0) 0 else o, share)
             }
 
-            // The page that turns itself, given as long as its text takes to read at the scrolling
-            // reader's pace, so one speed means one thing in both. One wait per page: a page turned
-            // to by hand is a page not yet read. Timed from the page's arrival, so a pace nudged
-            // mid-page counts what was already read rather than pushing the turn a page away.
-            val lineHeight = with(density) { bodyStyle.lineHeight.toPx() }
+            // The page that turns itself, held for the seconds the reader set. One wait per page: a page
+            // turned to by hand is a page not yet read. Timed from the page's arrival, so an interval
+            // nudged mid-page counts what was already spent rather than pushing the turn away; and
+            // restarted when the controls let go, so the page gets its whole interval back.
+            LaunchedEffect(autoTurn == null) { if (autoTurn != null) shownAt = System.currentTimeMillis() }
             LaunchedEffect(page, map, autoTurn) {
-                val pace = autoTurn ?: return@LaunchedEffect
-                delay((map.filled(page) / lineHeight / pace * 60_000).toLong() - (System.currentTimeMillis() - shownAt))
+                val seconds = autoTurn ?: return@LaunchedEffect
+                delay(seconds * 1000L - (System.currentTimeMillis() - shownAt))
                 turnNow(1)
             }
 

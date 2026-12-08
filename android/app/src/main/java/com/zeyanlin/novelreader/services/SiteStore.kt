@@ -27,8 +27,12 @@ class SiteStore(private val directory: File) {
     /** Which installed rule can read this URL — the entry point for "paste a link". */
     fun ruleMatching(url: String): SiteRule? = state.value.firstOrNull { it.matches(url) }
 
+    data class Imported(val rule: SiteRule, val change: Change) {
+        enum class Change { ADDED, UPDATED, UNCHANGED }
+    }
+
     /** Checks and installs a rule file, replacing any rule with the same id. */
-    fun import(text: String): SiteRule {
+    fun import(text: String): Imported {
         val rule = try {
             SiteRule.decode(text)
         } catch (e: IllegalArgumentException) {
@@ -47,9 +51,13 @@ class SiteStore(private val directory: File) {
         if (problem != null) throw ImportError("規則檔格式不正確：$problem")
         directory.mkdirs()
         // Re-encoded rather than copied: what lands on disk is something this build reads back.
-        file(rule.id).writeText(pretty.encodeToString(SiteRule.serializer(), rule))
+        val encoded = pretty.encodeToString(SiteRule.serializer(), rule)
+        val target = file(rule.id)
+        val existing = if (target.exists()) target.readText() else null
+        if (existing == encoded) return Imported(rule, Imported.Change.UNCHANGED)
+        target.writeText(encoded)
         state.value = load()
-        return rule
+        return Imported(rule, if (existing == null) Imported.Change.ADDED else Imported.Change.UPDATED)
     }
 
     /**
@@ -57,7 +65,7 @@ class SiteStore(private val directory: File) {
      * shared [com.zeyanlin.novelreader.network.WebFetcher]: a rule file is a static document,
      * and routing it through the one web view would evict whatever page a download is reading.
      */
-    suspend fun importRemote(url: String): SiteRule {
+    suspend fun importRemote(url: String): Imported {
         val scheme = runCatching { URI(url).scheme?.lowercase() }.getOrNull()
         if (scheme != "http" && scheme != "https") throw ImportError("無法讀取這個檔案。")
         val text = withContext(Dispatchers.IO) {

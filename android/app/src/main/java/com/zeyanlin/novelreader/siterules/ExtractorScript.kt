@@ -83,6 +83,10 @@ object ExtractorScript {
     fun comicImages(rule: SiteRule): String =
         fill("comicImages", "__CFG__" to encode(rule.images ?: throw WrongKind(rule.kind)))
 
+    fun comicImagesReady(rule: SiteRule): String = fill("comicImagesReady", "__EXTRACT__" to comicImages(rule))
+
+    fun matches(selector: String): String = "!!document.querySelector(${encode(selector)})"
+
     fun searchResults(rule: SiteRule): String =
         fill("searchResults", "__CFG__" to encode(rule.search ?: throw SearchUnsupported()))
 

@@ -39,6 +39,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
             <!-- "Open with 書房" for the two types iOS declares. Content only: since Android 7 a
                  file:// address cannot cross from one app to another. -->
             <intent-filter>

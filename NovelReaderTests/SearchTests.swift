@@ -164,6 +164,33 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(payload.titles, ["劍來", "劍來（1-42冊）精校版"])
     }
 
+    /// 8comic's results since its redesign: every book is one card link in a single grid,
+    /// with its name and cover inside the link. Looked up from the grid, every card read
+    /// the first card's name; read from the link's text, every name led with its episode
+    /// count.
+    @MainActor
+    func testACardLinkKeepsItsOwnNameAndCover() async throws {
+        let rule = makeRule(search: .init(
+            method: .get, url: "https://demo.test/search?key={query}",
+            queryField: "", resultContainer: "main.comic-search-results", resultLinkSelector: "a.cu-card",
+            resultTitleSelector: ".cu-title", resultAuthorSelector: nil, resultCoverSelector: "img"
+        ))
+        let page = ScriptedPage(baseURL: URL(string: "https://demo.test/search?key=x")!)
+        await page.load("""
+        <html><body><main class="comic-updates comic-search-results"><div class="cu-grid">
+          <a class="cu-card" href="/html/103.html"><img src="/blank.gif" data-cc-src="/pics/103.jpg">
+            <span class="cu-range">1201集</span><span class="cu-title">海賊王</span></a>
+          <a class="cu-card" href="/html/7340.html"><img src="/blank.gif" data-cc-src="/pics/7340.jpg">
+            <span class="cu-range">35集</span><span class="cu-title">海賊王 番外</span></a>
+        </div></main></body></html>
+        """)
+        let payload = try await page.evaluate(
+            ExtractorScript.searchResults(rule), as: ExtractorScript.SearchPayload.self
+        )
+        XCTAssertEqual(payload.rows.map(\.title), ["海賊王", "海賊王 番外"])
+        XCTAssertEqual(payload.rows.map(\.cover), ["/pics/103.jpg", "/pics/7340.jpg"])
+    }
+
     // MARK: - Finding the search box
 
     /// m.wfxs.tw's header: no box on the homepage, only a magnifier linking to the page

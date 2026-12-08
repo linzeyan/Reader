@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Log
 import android.webkit.WebSettings
+import android.webkit.WebView
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.room.Room
 import com.zeyanlin.novelreader.data.Book
@@ -79,7 +80,7 @@ class App : Application() {
     /** Created on first use, on the main thread, as WebView requires. */
     val fetcher by lazy { WebFetcher(this) }
     val books by lazy { BookService(fetcher) }
-    val search by lazy { SearchService(fetcher) }
+    val search by lazy { SearchService(fetcher, { WebFetcher(this) }) }
     val librarySearch by lazy { LibrarySearch(library) }
     val feeds by lazy { FeedService(this, library) }
     val comics by lazy { ComicPages(File(filesDir, "Pages"), File(cacheDir, CacheLimit.PAGES), { cacheLimit.added(it) }) { userAgent() } }
@@ -108,7 +109,7 @@ class App : Application() {
     val downloads by lazy {
         DownloadManager(
             scope, pacer, queueStore,
-            download = { book, rule, chapter -> download(book, rule, chapter) },
+            openLane = { openLane() },
             trace = { note("Downloads", it) },
         )
     }
@@ -164,7 +165,7 @@ class App : Application() {
         scope.launch {
             downloads.state.map { it.pendingChallenge }.distinctUntilChanged().collect { wall ->
                 if (wall == null) return@collect
-                if (wall.reload) fetcher.webView.loadUrl(wall.url)
+                fetcher.webView.loadUrl(wall.url)
                 challenge.value = Challenge(wall.url, "App 正在下載《${wall.bookName}》。", wall.signIn)
             }
         }
@@ -308,22 +309,34 @@ class App : Application() {
         }
     }
 
+    val laneViews = MutableStateFlow<List<WebView>>(emptyList())
+
+    private fun openLane(): DownloadManager.Fetcher {
+        val own = WebFetcher(this)
+        val service = BookService(own)
+        laneViews.update { it + own.webView }
+        return DownloadManager.Fetcher({ book, rule, chapter -> download(book, rule, chapter, service) }) {
+            laneViews.update { it - own.webView }
+            own.destroy()
+        }
+    }
+
     /**
      * One chapter onto the device. A chapter already kept from reading is the same text, so it
      * is stamped rather than fetched again — one request fewer at a host that counts them.
      */
-    private suspend fun download(book: Book, rule: SiteRule, chapter: Chapter): Int {
+    private suspend fun download(book: Book, rule: SiteRule, chapter: Chapter, service: BookService): DownloadManager.Fetched {
         if (book.kind == SiteRule.Kind.COMIC) {
-            val pages = comics.fetchAll(liveImages(rule, chapter), chapter.url)
+            val pages = comics.fetchAll(liveImages(rule, chapter, service), chapter.url)
             withContext(Dispatchers.IO) { comics.write(pages, comics.downloaded(book.id, chapter.siteChapterId)) }
             library.markDownloaded(chapter.id)
-            return pages.count { it == null }
+            return DownloadManager.Fetched(pages.size, pages.count { it == null })
         }
-        if (library.stampIfKept(chapter.id) > 0) return 0
-        val fetched = books.chapterParagraphs(rule, chapter.url)
+        if (library.stampIfKept(chapter.id) > 0) return DownloadManager.Fetched(null, 0)
+        val fetched = service.chapterParagraphs(rule, chapter.url)
         Chapter.fullerTitle(fetched.title, chapter.title)?.let { runCatching { library.updateChapterTitle(chapter.id, it) } }
         library.storeDownload(chapter.id, Json.encodeToString(fetched.paragraphs))
-        return 0
+        return DownloadManager.Fetched(null, 0)
     }
 
     /** Off the shelf, and out of the queue: a download of a book that is gone fetches for nobody. */
@@ -633,7 +646,7 @@ class App : Application() {
             }
         }
         val info = books.info(rule, siteBookId)
-        val source = installed ?: sites.import(SiteRule.json.encodeToString(SiteRule.serializer(), rule))
+        val source = installed ?: sites.import(SiteRule.json.encodeToString(SiteRule.serializer(), rule)).rule
         val book = library.bookmark(source.id, siteBookId, source.kind, info.title, info.author, info.cover)
         // The book is on the shelf either way; its screen refetches a missing catalog.
         try {
@@ -701,6 +714,9 @@ class App : Application() {
 
     /** Set when another app hands over a file or a page; the shell takes the reader to the shelf it lands on. */
     val showShelf = MutableStateFlow(false)
+
+    /** Set by the launcher shortcut; the root opens the book last read on the run. */
+    val continueReading = MutableStateFlow(false)
 
     /** Set when a page is shared from another app; the shelf opens its add sheet on the run. */
     val showAdditions = MutableStateFlow(false)
@@ -803,8 +819,8 @@ class App : Application() {
         return liveImages(rule, chapter).mapIndexed { i, url -> ComicPages.Page(i, File(cached, ComicPages.name(i)), url) }
     }
 
-    private suspend fun liveImages(rule: SiteRule, chapter: Chapter): List<String> {
-        val fetched = books.chapterImages(rule, chapter.url)
+    private suspend fun liveImages(rule: SiteRule, chapter: Chapter, service: BookService = books): List<String> {
+        val fetched = service.chapterImages(rule, chapter.url)
         // Swallowed on failure, as for text: a tidier name is never worth failing a chapter for.
         Chapter.fullerTitle(fetched.title, chapter.title)?.let { runCatching { library.updateChapterTitle(chapter.id, it) } }
         return fetched.imageURLs

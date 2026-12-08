@@ -121,6 +121,12 @@ class WebFetcher(context: Context) {
         }
     }
 
+    fun destroy() {
+        webView.stopLoading()
+        (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+        webView.destroy()
+    }
+
     /** Loads [url], waits for it, then evaluates [script] and decodes what it returns. */
     suspend fun <T> fetch(
         url: String,
@@ -129,9 +135,11 @@ class WebFetcher(context: Context) {
         waitFor: String? = null,
         timeoutMs: Long = 30_000,
         signIn: SiteRule.SignIn? = null,
+        comingFrom: String? = null,
+        readyWhen: String? = null,
     ): T = withContext(Dispatchers.Main.immediate) {
         mutex.withLock {
-            navigate(timeoutMs, settleWhenReadable = true) { webView.loadUrl(url, headersFor(url)) }
+            navigate(timeoutMs, settleWhenReadable = true, readyWhen = readyWhen) { webView.loadUrl(url, headersFor(url, comingFrom)) }
             failIfChallenged()
             failIfTurnedAway(signIn, timeoutMs)
             waitForLateContent(waitFor)
@@ -173,9 +181,9 @@ class WebFetcher(context: Context) {
      * Same-host Referer, because two chapters read in a row look like that from the other end;
      * never across hosts, where it would tell one site what the reader did on another.
      */
-    private fun headersFor(url: String): Map<String, String> {
+    private fun headersFor(url: String, origin: String? = null): Map<String, String> {
         val target = Uri.parse(url)
-        val previous = cameFrom
+        val previous = origin?.let(Uri::parse) ?: cameFrom
         cameFrom = target
         return if (previous != null && previous.host == target.host && previous != target) {
             mapOf("Referer" to previous.toString())
@@ -188,11 +196,13 @@ class WebFetcher(context: Context) {
      * Arms the waiter, runs [trigger], and waits for the navigation it causes. With
      * [settleWhenReadable], a document that has been readable for [GRACE_AFTER_READABLE_MS]
      * also ends the wait: on ad-heavy pages the load event comes much later than the text,
-     * or never (cxyqw under one agent: 30 s, text complete all along).
+     * or never (cxyqw under one agent: 30 s, text complete all along). [readyWhen], a JS
+     * expression, ends it at once on a readable document where it is true.
      */
     private suspend fun navigate(
         timeoutMs: Long,
         settleWhenReadable: Boolean = false,
+        readyWhen: String? = null,
         toBlank: Boolean = false,
         trigger: () -> Unit,
     ) {
@@ -202,7 +212,7 @@ class WebFetcher(context: Context) {
         committed = false
         try {
             coroutineScope {
-                val settle = if (settleWhenReadable) launch { settleWhenReadable(); done.complete(Unit) } else null
+                val settle = if (settleWhenReadable) launch { settleWhenReadable(readyWhen); done.complete(Unit) } else null
                 trigger()
                 try {
                     withTimeout(timeoutMs) { done.await() }
@@ -217,7 +227,7 @@ class WebFetcher(context: Context) {
         }
     }
 
-    private suspend fun settleWhenReadable() {
+    private suspend fun settleWhenReadable(readyWhen: String?) {
         var readableSince: Long? = null
         while (true) {
             delay(POLL_MS)
@@ -225,6 +235,7 @@ class WebFetcher(context: Context) {
                 readableSince = null
                 continue
             }
+            if (readyWhen != null && probe(readyWhen)) return
             val since = readableSince ?: SystemClock.elapsedRealtime().also { readableSince = it }
             if (SystemClock.elapsedRealtime() - since >= GRACE_AFTER_READABLE_MS) return
         }

@@ -21,6 +21,12 @@ final class SiteStore {
         }
     }
 
+    struct Imported {
+        enum Change { case added, updated, unchanged }
+        let rule: SiteRule
+        let change: Change
+    }
+
     private(set) var rules: [SiteRule] = []
     /// Told about every rule installed or removed here, so iCloud can carry it. Not told
     /// about one that arrived from iCloud, which is there already.
@@ -125,7 +131,7 @@ final class SiteStore {
     ///   newer than the copy it came from and be sent straight back — every device
     ///   re-publishing every rule, forever.
     @discardableResult
-    func importRule(data: Data, syncedAt: Date? = nil) throws -> SiteRule {
+    func importRule(data: Data, syncedAt: Date? = nil) throws -> Imported {
         let rule: SiteRule
         do {
             rule = try JSONDecoder().decode(SiteRule.self, from: data)
@@ -185,17 +191,22 @@ final class SiteStore {
         // guaranteed to be something this build can read back.
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try encoder.encode(rule).write(to: target, options: .atomic)
+        let encoded = try encoder.encode(rule)
+        let existing = try? Data(contentsOf: target)
+        if existing == encoded, syncedAt == nil {
+            return Imported(rule: rule, change: .unchanged)
+        }
+        try encoded.write(to: target, options: .atomic)
         if let syncedAt {
             try fileManager.setAttributes([.modificationDate: syncedAt], ofItemAtPath: target.path)
         }
         try load()
         if syncedAt == nil { onImport?(rule) }
-        return rule
+        return Imported(rule: rule, change: existing == nil ? .added : .updated)
     }
 
     @discardableResult
-    func importRule(from url: URL) throws -> SiteRule {
+    func importRule(from url: URL) throws -> Imported {
         // Files handed over by the document picker live outside the sandbox.
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -210,7 +221,7 @@ final class SiteStore {
     /// challenged novel sites, and routing it through the one web view would
     /// evict whatever page a download is part-way through reading.
     @discardableResult
-    func importRule(fromRemote url: URL) async throws -> SiteRule {
+    func importRule(fromRemote url: URL) async throws -> Imported {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             throw ImportError.unreadable
         }

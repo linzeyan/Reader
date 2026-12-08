@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
     private fun open(intent: Intent, restored: Boolean) {
         val app = application as App
         val stream = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+        if (continuesReading(intent.action, intent.flags, restored)) app.continueReading.value = true
         val file = handedFile(intent.action, intent.data, stream, intent.flags, restored)
         if (file != null) app.open(file) else handedText(intent.action, intent.getStringExtra(Intent.EXTRA_TEXT), intent.flags, restored)?.let(app::share)
     }
@@ -59,5 +60,10 @@ internal fun <T : Any> handedFile(action: String?, data: T?, stream: T?, flags: 
 /** The text a share carries — a page's address, from a browser. Null for anything else, and for a replay, as [handedFile]. */
 internal fun handedText(action: String?, text: String?, flags: Int, restored: Boolean): String? =
     if (replayed(flags, restored) || action != Intent.ACTION_SEND) null else text?.takeIf { it.isNotBlank() }
+
+internal const val ACTION_CONTINUE_READING = "com.zeyanlin.novelreader.CONTINUE_READING"
+
+internal fun continuesReading(action: String?, flags: Int, restored: Boolean): Boolean =
+    action == ACTION_CONTINUE_READING && !replayed(flags, restored)
 
 private fun replayed(flags: Int, restored: Boolean) = restored || flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0

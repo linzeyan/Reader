@@ -2,6 +2,7 @@ package com.zeyanlin.novelreader.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -229,6 +230,11 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
     var paceAskedAt by remember { mutableStateOf<Long?>(null) }
     // For this session, not a setting: a book that reopened already moving would start before it was looked at.
     var autoScrolling by remember { mutableStateOf(false) }
+    // The voice was paused by the controls coming up, not by the reader: only that pause is one putting them away may undo.
+    var speechHeld by remember { mutableStateOf(false) }
+    val turnsPages = paged || settings.autoAdvance == ReaderSettings.AutoAdvance.PAGES
+    // `autoScrolling` stays the reader's answer while the controls hold the page, so the button and the strip go on saying it is on.
+    val advancing = autoScrolling && !(settings.controlsPause && chrome)
     var touching by remember { mutableStateOf(false) }
     // Chapters the voice fetched past the column, for the share of a chapter it writes down.
     val voiceText = remember {
@@ -610,12 +616,37 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
     // The speed strip, for as long as somebody is setting it: offered as the voice or the page starts
     // moving or the chrome comes up over it, and gone ten seconds after it was last touched.
     // Keyed on both, as one hands over to the other: apart, the page's stop would take away the strip the voice just offered.
-    LaunchedEffect(voiceReading, autoScrolling) { paceAskedAt = if (voiceReading || autoScrolling) System.currentTimeMillis() else null }
+    LaunchedEffect(voiceReading, autoScrolling, speechHeld) {
+        paceAskedAt = if (voiceReading || autoScrolling || speechHeld) System.currentTimeMillis() else null
+    }
     // One page, one thing moving it. The reader has just asked for the moving page, so the voice gives
-    // way; a voice that starts or resumes, here or from the lock screen, stops the page.
-    LaunchedEffect(autoScrolling) { if (autoScrolling && voiceReading) speech.pause() }
-    LaunchedEffect(voiceReading) { if (voiceReading) autoScrolling = false }
-    LaunchedEffect(chrome) { if (chrome && (voiceReading || autoScrolling)) paceAskedAt = System.currentTimeMillis() }
+    // way for good, not until the controls go; a voice that starts or resumes, here or from the lock
+    // screen, stops the page and is no longer held.
+    LaunchedEffect(autoScrolling) {
+        if (!autoScrolling) return@LaunchedEffect
+        speechHeld = false
+        if (voiceReading) speech.pause()
+    }
+    LaunchedEffect(voiceReading) {
+        if (!voiceReading) return@LaunchedEffect
+        speechHeld = false
+        autoScrolling = false
+    }
+    LaunchedEffect(chrome) {
+        if (chrome && (voiceReading || autoScrolling || speechHeld)) paceAskedAt = System.currentTimeMillis()
+    }
+    // Pauses the voice while the controls are up and resumes it when they go. Only a pause the controls
+    // made is undone: one the reader made with the controls up stays, as after a phone call.
+    LaunchedEffect(chrome) {
+        if (chrome) {
+            if (!settings.controlsPause || !voiceReading) return@LaunchedEffect
+            speechHeld = true
+            speech.pause()
+        } else if (speechHeld) {
+            speechHeld = false
+            if (listening && speech.state == SpeechReader.State.PAUSED) speech.resume()
+        }
+    }
     LaunchedEffect(paceAskedAt) {
         if (paceAskedAt == null) return@LaunchedEffect
         delay(10_000)
@@ -635,7 +666,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
     // A page moving on its own is the only reading with no touches in it, so the only one the system
     // would lock mid-way, whatever the reader answered about keeping the screen on. Not listening: a
     // locked screen is where that is meant to end up, and holding it awake would burn a pocketed battery.
-    ReaderWindow(p.dark, settings.keepScreenOn || autoScrolling)
+    ReaderWindow(p.dark, settings.keepScreenOn || autoScrolling, chrome)
 
     // A pull past the top of the column, which moves nothing but means "the chapter before".
     val pull = remember {
@@ -689,16 +720,31 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
     // Marks. Everything about which characters is ChapterText's, shared with the page; what is
     // here is only where the column has put them.
     val density = LocalDensity.current
-    val pad = with(density) { 20.dp.toPx() }
+    val side = rememberTextMargin(bodyStyle)
+    val pad = with(density) { side.toPx() }
     val inset = with(density) { look.lineSpacing.sp.toPx() } / 2
 
     // The page moving on its own, through the column's own scrolling, so where the reader is and
     // when the next chapter is asked for follow as they do from a finger. Off once it runs aground.
     val lineHeight by rememberUpdatedState(with(density) { bodyStyle.lineHeight.toPx() })
-    LaunchedEffect(autoScrolling, ready, paged) {
-        if (!autoScrolling || !ready || paged) return@LaunchedEffect
+    LaunchedEffect(advancing, ready, turnsPages) {
+        if (!advancing || !ready || turnsPages) return@LaunchedEffect
         list.autoScroll({ settings.autoScrollPace * lineHeight / 60 }, { touching })
         autoScrolling = false
+    }
+    // The same turn a tap on the next-page zone makes; a drag, a fling or a tapped turn holds the clock and starts the page over when it ends.
+    LaunchedEffect(advancing, ready, turnsPages, paged) {
+        if (!advancing || !ready || !turnsPages || paged) return@LaunchedEffect
+        val clock = PageTurnClock(now = SystemClock::elapsedRealtime) {
+            if (!list.canScrollForward) {
+                false
+            } else {
+                turn(forward = true)
+                true
+            }
+        }
+        clock.onRanAground = { autoScrolling = false }
+        clock.run({ settings.autoTurnSeconds }, { touching || list.isScrollInProgress })
     }
 
     fun shownText(l: Loaded) = ChapterText(l.paragraphs.map { ChineseText.rendered(it, script) })
@@ -893,7 +939,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
                                 picked?.let { pk -> MarkOverlay(pk, glyphOf, caretOf, { picked = pk.copy(span = it) }, markActions(pk), p.accent, letGo) }
                             },
                             spoken = speaking?.takeIf { it.siteChapterId == shown.chapter.siteChapterId },
-                            autoTurn = settings.autoScrollPace.takeIf { autoScrolling },
+                            autoTurn = settings.autoTurnSeconds.takeIf { advancing },
                             heading = pieces(shown)?.first,
                             pieces = pieces(shown)?.second,
                             onLink = { runCatching { uri.openUri(it) } },
@@ -908,7 +954,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
                             pieces(l)?.first ?: remember(l.chapter.title, script) { AnnotatedString(ChineseText.rendered(l.chapter.title, script)) },
                             style = titleStyle,
                             onTextLayout = { layouts[entry.key] = it },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = side)
                                 .padding(bottom = paragraphGap + 8.dp),
                         )
                         is ParagraphEntry -> {
@@ -917,7 +963,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
                             val under = if (endsChapter) 28.dp else paragraphGap
                             val picture = piece?.picture
                             if (picture != null) {
-                                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = under), contentAlignment = Alignment.Center) {
+                                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = side).padding(bottom = under), contentAlignment = Alignment.Center) {
                                     // As tall as the window, or as wide when that is more: a tall picture is read by scrolling past it.
                                     val viewport = with(density) { list.layoutInfo.viewportSize.height.toDp() }
                                     ArticlePicture(picture, maxWidth, max(viewport.value, maxWidth.value).dp)
@@ -925,7 +971,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
                                 return@items
                             }
                             if (piece != null && !piece.selectable) {
-                                Text(piece.text, style = piece.style, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = under))
+                                Text(piece.text, style = piece.style, modifier = Modifier.fillMaxWidth().padding(horizontal = side).padding(bottom = under))
                                 return@items
                             }
                             val text = l.paragraphs[entry.index]
@@ -941,7 +987,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
                                 piece?.text ?: remember(text, script) { AnnotatedString(ChineseText.rendered(text, script)) }, style = piece?.style ?: bodyStyle,
                                 onTextLayout = { layouts[entry.key] = it },
                                 modifier = Modifier.fillMaxWidth()
-                                    .then(piece?.background?.let { Modifier.padding(horizontal = 12.dp).background(it).padding(horizontal = 8.dp) } ?: Modifier.padding(horizontal = 20.dp))
+                                    .then(piece?.background?.let { Modifier.padding(horizontal = side - 8.dp).background(it).padding(horizontal = 8.dp) } ?: Modifier.padding(horizontal = side))
                                     .drawBehind { if (marks.isNotEmpty()) layouts[entry.key]?.let { drawSpans(it, marks, inset) } }
                                     .padding(bottom = under),
                             )
@@ -1019,12 +1065,14 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
                 onBookmark = at?.let { { toggleBookmark(it) } },
                 onPrevious = chapters.getOrNull(index - 1)?.let { { jump(Landing(it, null, 0)) } },
                 onNext = chapters.getOrNull(index + 1)?.takeIf { index >= 0 }?.let { { jump(Landing(it, null, 0)) } },
-                // Both renderers answer it, at one pace: one moves the column, the other holds a page as long as its text takes to read.
+                // Both renderers answer it: a glide at a reading pace, or a page held for the seconds the reader set.
                 autoScrolling = autoScrolling,
+                turnsPages = turnsPages,
                 onAutoScroll = { autoScrolling = !autoScrolling },
-                speaking = voiceReading,
+                // A voice the controls are holding is still on as far as the reader is concerned, and tapping it turns it off for good.
+                speaking = voiceReading || speechHeld,
                 // A lambda, not `::toggleSpeech`: Compose memoizes a reference without its captures.
-                onSpeech = { toggleSpeech() },
+                onSpeech = { if (speechHeld) speechHeld = false else toggleSpeech() },
                 onSettings = { showSettings = true },
                 // The tap re-reads the piece into this reader; the browser is the long press —
                 // the gesture that keeps the reader where they are is the one that needs no discovering.
@@ -1034,7 +1082,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
             )
         }
         AnimatedVisibility(
-            chrome && voiceReading && paceAskedAt != null,
+            chrome && (voiceReading || speechHeld) && paceAskedAt != null,
             Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically(tween(200)) { it / 2 } + fadeIn(tween(200)),
             exit = slideOutVertically(tween(200)) { it / 2 } + fadeOut(tween(200)),
@@ -1049,15 +1097,23 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
         }
         // One strip for the two: they never both move the page, and two sliders stacked over its foot would be the chrome covering the book.
         AnimatedVisibility(
-            chrome && autoScrolling && !voiceReading && paceAskedAt != null,
+            chrome && autoScrolling && !voiceReading && !speechHeld && paceAskedAt != null,
             Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically(tween(200)) { it / 2 } + fadeIn(tween(200)),
             exit = slideOutVertically(tween(200)) { it / 2 } + fadeOut(tween(200)),
         ) {
-            AutoScrollStrip(
-                settings.autoScrollPace, ReaderSettings.AUTO_SCROLL_PACES, { settings.autoScrollPace = it },
-                onTouched = { paceAskedAt = System.currentTimeMillis() },
-            )
+            if (turnsPages) {
+                AutoScrollStrip(
+                    settings.autoTurnSeconds, ReaderSettings.AUTO_TURN_SECONDS, { settings.autoTurnSeconds = it },
+                    onTouched = { paceAskedAt = System.currentTimeMillis() },
+                    label = "翻頁間隔", readout = "${settings.autoTurnSeconds} 秒", mirrored = true,
+                )
+            } else {
+                AutoScrollStrip(
+                    settings.autoScrollPace, ReaderSettings.AUTO_SCROLL_PACES, { settings.autoScrollPace = it },
+                    onTouched = { paceAskedAt = System.currentTimeMillis() },
+                )
+            }
         }
     }
 
@@ -1081,20 +1137,23 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
     if (showSettings) ReaderSettingsSheet(settings, layer) { showSettings = false }
 }
 
-/** Full screen, as iOS hides the status bar; the navigation bar takes the page's colours. */
+/** Full screen, the status bar coming up with the controls; the system bars take the page's colours. */
 @Composable
-fun ReaderWindow(dark: Boolean, keepScreenOn: Boolean) {
+fun ReaderWindow(dark: Boolean, keepScreenOn: Boolean, showStatusBar: Boolean) {
     val activity = LocalActivity.current
-    DisposableEffect(dark) {
+    DisposableEffect(dark, showStatusBar) {
         val window = activity?.window ?: return@DisposableEffect onDispose { }
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         val lightBars = controller.isAppearanceLightNavigationBars
+        val lightStatus = controller.isAppearanceLightStatusBars
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.statusBars())
+        if (showStatusBar) controller.show(WindowInsetsCompat.Type.statusBars()) else controller.hide(WindowInsetsCompat.Type.statusBars())
         controller.isAppearanceLightNavigationBars = !dark
+        controller.isAppearanceLightStatusBars = !dark
         onDispose {
             controller.show(WindowInsetsCompat.Type.statusBars())
             controller.isAppearanceLightNavigationBars = lightBars
+            controller.isAppearanceLightStatusBars = lightStatus
         }
     }
     // Held only while a book is open: set from Settings, the shelf would stay awake too.
@@ -1183,6 +1242,7 @@ private fun Toolbar(
     onPrevious: (() -> Unit)?,
     onNext: (() -> Unit)?,
     autoScrolling: Boolean,
+    turnsPages: Boolean,
     onAutoScroll: () -> Unit,
     speaking: Boolean,
     onSpeech: () -> Unit,
@@ -1212,7 +1272,15 @@ private fun Toolbar(
             ) { if (reloading) Spinner(size = 20.dp) else ToolbarIcon(Symbols.ArrowClockwise, onReload != null) }
         }
         // A state, not an action: a play glyph on a page already moving would promise what it has just done.
-        ReaderButton.AUTO_SCROLL -> BarControl(if (autoScrolling) "停止自動捲動" else "開始自動捲動", onAutoScroll) {
+        ReaderButton.AUTO_SCROLL -> BarControl(
+            when {
+                autoScrolling && turnsPages -> "停止自動翻頁"
+                turnsPages -> "開始自動翻頁"
+                autoScrolling -> "停止自動捲動"
+                else -> "開始自動捲動"
+            },
+            onAutoScroll,
+        ) {
             ToolbarIcon(if (autoScrolling) Symbols.PauseCircle else Symbols.PlayCircle, true)
         }
         // Filled while the voice reads, as the bookmark is filled on a saved page.

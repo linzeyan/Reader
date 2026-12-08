@@ -127,6 +127,11 @@ class ReaderSettings(private val prefs: SharedPreferences, files: File) {
         PAGINATED("paginated", "分頁"),
     }
 
+    enum class AutoAdvance(val raw: String, val label: String) {
+        SCROLL("scroll", "連續捲動"),
+        PAGES("pages", "整頁翻頁"),
+    }
+
     /**
      * What a reader does to get to the next page. The middle of the screen is the controls
      * whichever way, and a scrolling page always scrolls: there `TAP` means taps turn pages too.
@@ -194,6 +199,14 @@ class ReaderSettings(private val prefs: SharedPreferences, files: File) {
      * Only the speed is kept — a book that reopened already moving would start before it was looked at.
      */
     var autoScrollPace by int("reader.autoScrollPace", 20)
+
+    /** Seconds a page that turns itself is held — the paged reader's only answer, and the scrolling one's when [autoAdvance] says pages. */
+    var autoTurnSeconds by int("reader.autoTurnInterval", 60)
+
+    var autoAdvance by choice("reader.autoAdvance", AutoAdvance.entries, AutoAdvance.SCROLL) { it.raw }
+
+    /** Off to start with: with it off, the controls are how a reader reaches the speed slider while the page is still moving. */
+    var controlsPause by bool("reader.controlsPause", false)
 
     /**
      * A comic's own speed, in screens a minute: there is no line to pace pictures by, and lines and
@@ -407,6 +420,9 @@ class ReaderSettings(private val prefs: SharedPreferences, files: File) {
 
         /** Slow enough for a page being studied, fast enough to be skimming — iOS's `ReadingPace.range`. */
         val AUTO_SCROLL_PACES = 5..60
+
+        /** A glance at a page of dialogue to a slow read of dense prose at a large type size — iOS's `PageInterval.range`. */
+        val AUTO_TURN_SECONDS = 5..120
 
         /** Tenths of a screen a minute: from the lettering of a dense page to looking rather than reading — iOS's `ComicPace.range`. */
         val COMIC_PACE_TENTHS = 5..80
@@ -646,6 +662,15 @@ fun AppearanceSections(
         footer("點擊翻頁時，畫面中央叫出工具列，右側與下方往後翻頁，左側與上方往前翻頁。無論選哪一種，捲動閱讀都還能捲動。")
 
         if (general) {
+            header("自動前進")
+            item { Cell(Edge.TOP) { Segmented(ReaderSettings.AutoAdvance.entries.map { it to it.label }, settings.autoAdvance) { settings.autoAdvance = it } } }
+            item {
+                Cell(Edge.BOTTOM) {
+                    Text("叫出工具列時暫停", style = Type.body, color = p.label, modifier = Modifier.weight(1f))
+                    IosSwitch(settings.controlsPause) { settings.controlsPause = it }
+                }
+            }
+            footer("工具列的播放鍵會讓頁面自己走。捲動模式可以連續捲動，也可以每隔一段時間翻一頁；分頁模式一律整頁翻頁。速度在工具列上方出現的那條調整。工具列出現時，自動捲動、自動翻頁與朗讀會暫停，收起後繼續；你自己按的暫停不會被繼續。關閉時，可以邊看頁面移動邊調速度。")
             gap(20.dp)
             item {
                 Cell(Edge.ONLY) {

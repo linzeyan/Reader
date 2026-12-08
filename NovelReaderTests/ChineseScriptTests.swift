@@ -102,6 +102,7 @@ final class ChineseScriptTests: XCTestCase {
             "姓于的": "姓于的", "姓余": "姓余", "余华说": "余華說",
             "征战": "征戰", "南征北战": "南征北戰", "镋": "钂", "鎲": "钂",
             "五脏": "五臟", "五髒": "五臟", "内脏": "內臟", "脏腑": "臟腑", "肾脏": "腎臟",
+            "南斗": "南斗", "南斗星君": "南斗星君", "斗宿": "斗宿", "南鬥六星": "南斗六星",
             "百姓于是": "百姓於是", "其余华山弟子": "其餘華山弟子",
         ]
         for depth in [ChineseScript.Depth.characters, .phrases] {
@@ -109,6 +110,7 @@ final class ChineseScriptTests: XCTestCase {
                 XCTAssertEqual(ChineseText.rendered(text, in: script(depth, .traditional)), expected, "\(depth)")
             }
         }
+        XCTAssertEqual(ChineseText.corrected("江南鬥法"), "江南鬥法")
         XCTAssertEqual(ChineseText.corrected("南北鬥爭"), "南北鬥爭")
         XCTAssertEqual(ChineseText.rendered("北斗七星", in: script(.characters, .simplified)), "北斗七星")
     }

@@ -225,11 +225,17 @@ struct SiteListView: View {
     @State private var deriving = false
     @State private var pasted = ""
     @State private var error: String?
+    @State private var failures: [String] = []
 
     var body: some View {
         List {
             if let error {
                 Section { Text(error).font(.footnote).foregroundStyle(.red) }
+            }
+            if !failures.isEmpty {
+                Section {
+                    ForEach(failures, id: \.self) { Text($0).font(.footnote).foregroundStyle(.red) }
+                }
             }
             if env.sites.rules.isEmpty && subscriptions.isEmpty {
                 Section {
@@ -285,10 +291,18 @@ struct SiteListView: View {
         // here would be in the way of the one the user has to interact with.
         .navigationDestination(isPresented: $deriving) { DeriveRuleView() }
         .sheet(isPresented: $fetching) { RemoteRuleImportView() }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json], allowsMultipleSelection: true) { result in
             switch result {
-            case .success(let url):
-                apply { try env.sites.importRule(from: url) }
+            case .success(let urls):
+                var report = RuleImportReport()
+                for url in urls {
+                    do {
+                        report.record(try env.sites.importRule(from: url))
+                    } catch {
+                        report.record(error, in: url.lastPathComponent)
+                    }
+                }
+                finish(report)
             case .failure(let failure):
                 error = failure.localizedDescription
             }
@@ -308,7 +322,13 @@ struct SiteListView: View {
                         }
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("common.save") {
-                                apply { try env.sites.importRule(data: Data(pasted.utf8)) }
+                                var report = RuleImportReport()
+                                do {
+                                    report.record(try env.sites.importRule(data: Data(pasted.utf8)))
+                                } catch {
+                                    report.record(error, in: nil)
+                                }
+                                finish(report)
                                 pasting = false
                             }
                             .disabled(pasted.isEmpty)
@@ -366,13 +386,10 @@ struct SiteListView: View {
         }
     }
 
-    private func apply(_ work: () throws -> SiteRule) {
-        do {
-            _ = try work()
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
+    private func finish(_ report: RuleImportReport) {
+        error = nil
+        failures = report.failures
+        env.banner = report.summary
     }
 
     /// Removing a rule leaves its bookmarks alone. They keep appearing in the
@@ -673,5 +690,34 @@ struct CacheView: View {
 
     private static func format(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
+
+struct RuleImportReport {
+    private var added = 0
+    private var updated = 0
+    private var unchanged = 0
+    private(set) var failures: [String] = []
+
+    mutating func record(_ imported: SiteStore.Imported) {
+        switch imported.change {
+        case .added: added += 1
+        case .updated: updated += 1
+        case .unchanged: unchanged += 1
+        }
+    }
+
+    mutating func record(_ error: any Error, in file: String?) {
+        let reason = error.localizedDescription
+        failures.append(file.map { String(localized: "rules.import.failure \($0) \(reason)") } ?? reason)
+    }
+
+    var summary: String {
+        var parts: [String] = []
+        if added > 0 { parts.append(String(localized: "rules.import.added \(added)")) }
+        if updated > 0 { parts.append(String(localized: "rules.import.updated \(updated)")) }
+        if unchanged > 0 { parts.append(String(localized: "rules.import.unchanged \(unchanged)")) }
+        if !failures.isEmpty { parts.append(String(localized: "rules.import.failed \(failures.count)")) }
+        return ListFormatter.localizedString(byJoining: parts)
     }
 }

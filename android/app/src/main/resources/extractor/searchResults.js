@@ -19,10 +19,12 @@
       // field — czbooks puts the author outside the row container the
       // link closes over — every row silently inherits the *first* row's
       // author. A missing field must read as missing.
-      var el = row.querySelector(sel);
+      var el = a.querySelector(sel) || row.querySelector(sel);
       return el ? clean(el.textContent) : null;
     }
-    var coverEl = c.resultCoverSelector ? row.querySelector(c.resultCoverSelector) : null;
+    var coverEl = c.resultCoverSelector
+      ? (a.querySelector(c.resultCoverSelector) || row.querySelector(c.resultCoverSelector))
+      : null;
     var title = c.resultTitleSelector ? pick(c.resultTitleSelector) : clean(a.textContent);
     if (!title) title = clean(a.textContent);
     // Image-only links carry their title in an attribute. Worth reading
@@ -64,6 +66,7 @@
       cover: coverEl
         ? (coverEl.getAttribute('data-original')
            || coverEl.getAttribute('data-src')
+           || coverEl.getAttribute('data-cc-src')
            || coverEl.src)
         : null
     });

@@ -72,18 +72,6 @@ class PageMapTest {
         assertEquals("the chapter's top is the first page", 0, map.pageOf(-1, 0))
     }
 
-    /**
-     * A page that turns itself waits as long as its text takes to read, so a chapter's last page —
-     * usually a few lines — must be worth those lines, or the reader watches nothing happen for a page's time.
-     */
-    @Test
-    fun theLastPageIsWorthOnlyTheTextOnIt() {
-        // Title and gap, then 14 lines: pages of four or five lines, and a last page of one.
-        val map = PageMap(column(paragraphs = 1, perParagraph = 14), height = 50f)
-        assertEquals(10f, map.filled(map.count - 1))
-        for (page in 0 until map.count - 1) assertEquals(map.bottom(page) - map.top(page), map.filled(page))
-    }
-
     @Test
     fun onlyTheLastPageHasNoEnd() {
         val map = PageMap(column(paragraphs = 4, perParagraph = 4), height = 50f)

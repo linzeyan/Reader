@@ -5,9 +5,18 @@ import com.zeyanlin.novelreader.describe
 import com.zeyanlin.novelreader.network.WebFetcher
 import com.zeyanlin.novelreader.siterules.ExtractorScript
 import com.zeyanlin.novelreader.siterules.SiteRule
+import android.webkit.WebView
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.net.URI
 import java.net.URLEncoder
@@ -39,23 +48,29 @@ data class SiteSearchOutcome(
     val challenge: String? = null,
     /** [challenge] is the site's sign-in form rather than a check. */
     val signIn: Boolean = false,
+    val exactCount: Int = 0,
 )
 
-/** The iOS `SearchService`: one site, or every site in turn. */
-class SearchService(private val fetcher: WebFetcher) {
+/** The iOS `SearchService`: one site, or every site at once. */
+class SearchService(private val fetcher: WebFetcher, private val makeHelper: (() -> WebFetcher)? = null) {
+    private val helperViewsFlow = MutableStateFlow<List<WebView>>(emptyList())
+    val helperViews: StateFlow<List<WebView>> = helperViewsFlow
+
     /**
      * Every script form of [query], merged. The typed form leads and its failure is the one
      * reported — it is the search that was asked for; the other form only adds books not
      * already found, and its failure is ignored, since it was a bonus.
      */
-    suspend fun search(query: String, rule: SiteRule): List<SearchResult> {
+    suspend fun search(query: String, rule: SiteRule): List<SearchResult> = search(query, rule, fetcher)
+
+    private suspend fun search(query: String, rule: SiteRule, fetcher: WebFetcher): List<SearchResult> {
         val merged = LinkedHashMap<String, SearchResult>()
         forms(query).forEachIndexed { i, form ->
             val hits = if (i == 0) {
-                searchOnce(form, rule)
+                searchOnce(form, rule, fetcher)
             } else {
                 try {
-                    searchOnce(form, rule)
+                    searchOnce(form, rule, fetcher)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -67,19 +82,20 @@ class SearchService(private val fetcher: WebFetcher) {
         return merged.values.toList()
     }
 
-    private suspend fun searchOnce(query: String, rule: SiteRule): List<SearchResult> {
+    private suspend fun searchOnce(query: String, rule: SiteRule, fetcher: WebFetcher): List<SearchResult> {
         val search = rule.search ?: throw ExtractorScript.SearchUnsupported()
         val extractor = ExtractorScript.searchResults(rule)
         val payload = when (search.method) {
-            SiteRule.Search.Method.GET ->
+            SiteRule.Search.Method.GET -> getSearchURL(search, query).let { url ->
                 fetcher.fetch(
-                    getSearchURL(search, query), extractor, ExtractorScript.SearchPayload.serializer(), search.waitFor,
-                    signIn = rule.signIn,
+                    url, extractor, ExtractorScript.SearchPayload.serializer(), search.waitFor,
+                    signIn = rule.signIn, comingFrom = origin(url),
                 )
+            }
             // Land on the site first, so the form posted from inside the page inherits its
             // charset and cookies.
             SiteRule.Search.Method.POST -> fetcher.fetchSubmitting(
-                URI(search.url).resolve("/").toString(), ExtractorScript.submitSearch(rule, query),
+                origin(search.url), ExtractorScript.submitSearch(rule, query),
                 extractor, ExtractorScript.SearchPayload.serializer(), search.waitFor, signIn = rule.signIn,
             )
         }
@@ -90,27 +106,51 @@ class SearchService(private val fetcher: WebFetcher) {
     }
 
     /**
-     * Every rule in turn, each outcome as it lands. One at a time by necessity — the fetcher has
-     * one web view — and streamed so the screen fills in site by site instead of waiting on the
-     * slowest.
+     * Up to [MAX_CONCURRENT_SITES] sites at a time, each in a web view of its own that is
+     * destroyed once the search ends, so the download queue keeps the shared one. Each
+     * outcome is ranked against the query and arrives as it lands.
      */
-    fun searchAll(query: String, rules: List<SiteRule>): Flow<SiteSearchOutcome> = flow {
-        for (rule in rules) {
-            val outcome = try {
-                SiteSearchOutcome(rule.id, rule.name, search(query, rule))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                SiteSearchOutcome(
-                    rule.id, rule.name, emptyList(), message(e), (e as? WebFetcher.FetchError.NeedsTheUser)?.url,
-                    e is WebFetcher.FetchError.SignInRequired,
-                )
+    fun searchAll(query: String, rules: List<SiteRule>): Flow<SiteSearchOutcome> = channelFlow {
+        val own = if (makeHelper != null && rules.isNotEmpty()) {
+            withContext(Dispatchers.Main.immediate) { List(minOf(MAX_CONCURRENT_SITES, rules.size)) { makeHelper.invoke() } }
+        } else {
+            emptyList()
+        }
+        helperViewsFlow.value = helperViewsFlow.value + own.map { it.webView }
+        try {
+            val queue = Channel<SiteRule>(Channel.UNLIMITED)
+            rules.forEach { queue.trySend(it) }
+            queue.close()
+            coroutineScope {
+                for (worker in own.ifEmpty { listOf(fetcher) }) {
+                    launch { for (rule in queue) send(outcome(query, rule, worker)) }
+                }
             }
-            emit(outcome)
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                helperViewsFlow.value = helperViewsFlow.value - own.map { it.webView }.toSet()
+                own.forEach { it.destroy() }
+            }
         }
     }
 
+    private suspend fun outcome(query: String, rule: SiteRule, using: WebFetcher): SiteSearchOutcome = try {
+        val ranked = SearchRanking.rank(search(query, rule, using), query)
+        SiteSearchOutcome(rule.id, rule.name, ranked.exact + ranked.partial, exactCount = ranked.exact.size)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        SiteSearchOutcome(
+            rule.id, rule.name, emptyList(), message(e), (e as? WebFetcher.FetchError.NeedsTheUser)?.url,
+            e is WebFetcher.FetchError.SignInRequired,
+        )
+    }
+
     companion object {
+        const val MAX_CONCURRENT_SITES = 3
+
+        fun origin(url: String): String = URI(url).resolve("/").toString()
+
         fun getSearchURL(search: SiteRule.Search, query: String): String =
             search.url.replace("{query}", URLEncoder.encode(query, "UTF-8").replace("+", "%20"))
 

@@ -129,6 +129,28 @@ final class SiteRuleTests: XCTestCase {
         XCTAssertNil(store.sourceURL(of: makeBook(siteId: "uninstalled", siteBookId: "1")))
     }
 
+    /// Importing the same file again changed nothing on screen, so a reader could not
+    /// tell a rule that went in from one that did not. An import says which it was, and
+    /// leaves a rule that is already the same alone.
+    @MainActor
+    func testAnImportSaysWhetherItAddedUpdatedOrSkippedARule() throws {
+        let store = SiteStore(
+            directory: URL(fileURLWithPath: NSTemporaryDirectory())
+                .appendingPathComponent("NovelReaderTests-\(UUID().uuidString)")
+        )
+        var published = 0
+        store.onImport = { _ in published += 1 }
+        // An id no Debug seed carries: `load` puts the seeded rules back over their files.
+        let sample = Self.sampleJSON.replacingOccurrences(of: "\"id\": \"69shuba\"", with: "\"id\": \"importcheck\"")
+        XCTAssertNotEqual(sample, Self.sampleJSON)
+        XCTAssertEqual(try store.importRule(data: Data(sample.utf8)).change, .added)
+        XCTAssertEqual(try store.importRule(data: Data(sample.utf8)).change, .unchanged)
+        XCTAssertEqual(published, 1, "a rule that is already the same is not sent to iCloud again")
+        let renamed = sample.replacingOccurrences(of: "\"name\": \"69書吧\"", with: "\"name\": \"69書吧 新\"")
+        XCTAssertNotEqual(renamed, sample)
+        XCTAssertEqual(try store.importRule(data: Data(renamed.utf8)).change, .updated)
+    }
+
     private func makeBook(siteId: String, siteBookId: String) -> Book {
         Book(
             id: Book.makeId(siteId: siteId, siteBookId: siteBookId),

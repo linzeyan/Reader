@@ -48,6 +48,16 @@ class TraceLogTest {
         assertEquals(2, Regex(" boot v=1 at=").findAll(text).count())
     }
 
+    @Test
+    fun switchedOnMidRunTheClockStartsAtTheHeader() {
+        val trace = TraceLog(directory, on = false, stamp = "v=1")
+        Thread.sleep(600)
+        trace.setOn(true)
+        trace.note("first")
+        val line = trace.text().trimEnd().lines().last()
+        assertTrue(line, line.trim().substringBefore(" ").toDouble() < 0.3)
+    }
+
     // A switch left on is bounded, and what is kept is the newest hours: a full file rolls aside
     // and the one before it goes, so the trace never passes two files and never loses its end.
     @Test

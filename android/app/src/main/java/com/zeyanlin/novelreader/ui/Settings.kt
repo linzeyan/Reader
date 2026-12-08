@@ -1,5 +1,6 @@
 package com.zeyanlin.novelreader.ui
 
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -434,26 +435,32 @@ fun SitesScreen() {
     val shelf by remember { app.library.shelf() }.collectAsState(null)
     val subscriptions = shelf.orEmpty().map { it.book }.filter { it.kind == SiteRule.Kind.FEED }
         .sortedWith(compareBy(java.text.Collator.getInstance()) { it.shownName })
-    var error by remember { mutableStateOf<String?>(null) }
+    var failures by remember { mutableStateOf(emptyList<String>()) }
     var menu by remember { mutableStateOf(false) }
     var pasting by remember { mutableStateOf(false) }
     var fetching by remember { mutableStateOf(false) }
 
-    fun install(text: () -> String) {
-        error = try {
-            app.sites.import(text())
-            null
-        } catch (e: SiteStore.ImportError) {
-            e.message
-        } catch (e: Exception) {
-            "無法讀取這個檔案。"
-        }
+    fun finish(report: RuleImportReport) {
+        failures = report.failures
+        app.banner.value = report.summary
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        // Some providers label .json as octet-stream or plain text, so the picker allows those
-        // and the decoder decides.
-        if (uri != null) install { context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val report = RuleImportReport()
+        for (uri in uris) {
+            val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                ?: uri.lastPathSegment.orEmpty()
+            try {
+                report.record(app.sites.import(context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }))
+            } catch (e: SiteStore.ImportError) {
+                report.fail(e.message ?: "無法讀取這個檔案。", name)
+            } catch (e: Exception) {
+                report.fail("無法讀取這個檔案。", name)
+            }
+        }
+        finish(report)
     }
 
     ListScreen(
@@ -504,8 +511,10 @@ fun SitesScreen() {
             }
         },
     ) {
-        error?.let { message ->
-            item { Cell(Edge.ONLY) { Text(message, style = Type.footnote, color = p.red) } }
+        if (failures.isNotEmpty()) {
+            group(failures, key = { "failure:$it" }) { message, edge ->
+                Cell(edge) { Text(message, style = Type.footnote, color = p.red) }
+            }
         }
         if (rules.isEmpty() && subscriptions.isEmpty()) {
             item { Cell(Edge.ONLY) { Text("尚未加入任何來源", style = Type.body, color = p.secondary) } }
@@ -544,8 +553,7 @@ fun SitesScreen() {
             onDismiss = { pasting = false },
             onSave = { text ->
                 try {
-                    app.sites.import(text)
-                    error = null
+                    finish(RuleImportReport().apply { record(app.sites.import(text)) })
                     null
                 } catch (e: SiteStore.ImportError) {
                     e.message
@@ -574,7 +582,7 @@ private fun RemoteRuleSheet(onDismiss: () -> Unit) {
                     working = true
                     scope.launch {
                         try {
-                            app.sites.importRemote(text.trim())
+                            app.banner.value = RuleImportReport().apply { record(app.sites.importRemote(text.trim())) }.summary
                             onDismiss()
                         } catch (e: SiteStore.ImportError) {
                             problem = e.message
@@ -864,4 +872,32 @@ fun SiteScreen(id: String) {
             }
         }
     }
+}
+
+/** The iOS `RuleImportReport`: what an import did, file by file. */
+class RuleImportReport {
+    private var added = 0
+    private var updated = 0
+    private var unchanged = 0
+    val failures = mutableListOf<String>()
+
+    fun record(imported: SiteStore.Imported) {
+        when (imported.change) {
+            SiteStore.Imported.Change.ADDED -> added++
+            SiteStore.Imported.Change.UPDATED -> updated++
+            SiteStore.Imported.Change.UNCHANGED -> unchanged++
+        }
+    }
+
+    fun fail(reason: String, file: String?) {
+        failures += if (file.isNullOrEmpty()) reason else "$file：$reason"
+    }
+
+    val summary: String
+        get() = listOfNotNull(
+            "已加入 $added 個".takeIf { added > 0 },
+            "已更新 $updated 個".takeIf { updated > 0 },
+            "跳過 $unchanged 個（內容相同）".takeIf { unchanged > 0 },
+            "失敗 ${failures.size} 個".takeIf { failures.isNotEmpty() },
+        ).joinToString("、")
 }

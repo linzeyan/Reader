@@ -49,6 +49,7 @@ class BookService(private val fetcher: WebFetcher) {
         val payload = fetcher.fetch(
             rule.catalogUrl(siteBookId), ExtractorScript.catalog(rule), ExtractorScript.CatalogPayload.serializer(),
             waitFor = rule.catalog.waitFor, signIn = rule.signIn,
+            readyWhen = rule.catalog.readySelector?.let(ExtractorScript::matches),
         )
         return entries(payload, rule, siteBookId).ifEmpty { throw ServiceError.EmptyCatalog() }
     }
@@ -73,6 +74,7 @@ class BookService(private val fetcher: WebFetcher) {
     suspend fun chapterImages(rule: SiteRule, url: String): ExtractorScript.ComicImagesPayload {
         val payload = fetcher.fetch(
             url, ExtractorScript.comicImages(rule), ExtractorScript.ComicImagesPayload.serializer(), signIn = rule.signIn,
+            readyWhen = ExtractorScript.comicImagesReady(rule),
         )
         if (payload.imageURLs.isEmpty()) throw ServiceError.EmptyChapter()
         return payload

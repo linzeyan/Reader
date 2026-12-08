@@ -208,7 +208,9 @@ struct RemoteRuleImportView: View {
         isWorking = true
         defer { isWorking = false }
         do {
-            try await env.sites.importRule(fromRemote: url)
+            var report = RuleImportReport()
+            report.record(try await env.sites.importRule(fromRemote: url))
+            env.banner = report.summary
             dismiss()
         } catch {
             self.error = error.localizedDescription

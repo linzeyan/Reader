@@ -176,11 +176,26 @@ fun LibraryScreen() {
     fun unlessSwiped(action: () -> Unit) {
         if (swiped != null) swiped = null else action()
     }
-    val listState = rememberLazyListState()
+    val novelState = rememberLazyListState()
+    val comicState = rememberLazyListState()
+    val feedState = rememberLazyListState()
+    val listState = when (mode) {
+        SiteRule.Kind.NOVEL -> novelState
+        SiteRule.Kind.COMIC -> comicState
+        SiteRule.Kind.FEED -> feedState
+    }
     LaunchedEffect(listState) { snapshotFlow { listState.isScrollInProgress }.collect { if (it) swiped = null } }
     val clipboard = LocalClipboardManager.current
 
-    Box(Modifier.fillMaxSize()) {
+    val tick = rememberShelfStepHaptic()
+    Box(
+        Modifier.fillMaxSize().shelfEdgeSwipe { forward ->
+            val next = steppedShelf(mode, forward) ?: return@shelfEdgeSwipe
+            app.mediaMode.value = next
+            tick()
+        },
+    ) {
+        ShelfEdgeExclusions()
         ListScreen(
             "書櫃",
             large = true,

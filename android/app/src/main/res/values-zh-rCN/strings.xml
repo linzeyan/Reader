@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_continue_reading">继续阅读</string>
+    <string name="shortcut_continue_reading_long">打开上次在读的书，回到停下来的地方。</string>
+</resources>

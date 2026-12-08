@@ -104,7 +104,7 @@ final class SignInGateTests: XCTestCase {
     /// And the whole point of the check is that the legitimate case still installs.
     @MainActor
     func testASignInOnTheSitesOwnHostImports() throws {
-        let rule = try makeStore().importRule(data: Data(Self.ruleJSON(signIn: Self.ownHost).utf8))
+        let rule = try makeStore().importRule(data: Data(Self.ruleJSON(signIn: Self.ownHost).utf8)).rule
         XCTAssertEqual(rule.signIn?.landsOn, "/member/404.html")
         XCTAssertEqual(rule.signIn?.signInURL?.absoluteString, "https://www.gated.test/member/login")
     }

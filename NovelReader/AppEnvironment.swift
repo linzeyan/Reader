@@ -186,7 +186,7 @@ final class AppEnvironment {
         self.feeds = FeedService(
             repo: repo, downloads: self.downloads, fetcher: fetcher
         )
-        self.search = SearchService(fetcher: fetcher)
+        self.search = SearchService(fetcher: fetcher, makeHelper: { WebFetcher(trace: trace) })
         self.librarySearch = LibrarySearch(database: database, files: files, repo: repo)
         let pacer = RequestPacer()
         self.pacer = pacer
@@ -501,7 +501,7 @@ final class AppEnvironment {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        let source = try sites.importRule(data: encoder.encode(rule))
+        let source = try sites.importRule(data: encoder.encode(rule)).rule
         try await addBook(rule: source, siteBookId: siteBookId, info: info)
         return .added(String(localized: "library.add.derived \(info.title) \(source.name)"))
     }
