@@ -1046,7 +1046,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
             enter = slideInVertically(tween(200)) { -it } + fadeIn(tween(200)),
             exit = slideOutVertically(tween(200)) { -it } + fadeOut(tween(200)),
         ) {
-            position?.let { TitlePill(it.chapter.title, percent(it.fraction), Modifier.windowInsetsPadding(safe.only(WindowInsetsSides.Top))) }
+            position?.let { TitlePill(remember(it.chapter.title, script) { ChineseText.rendered(it.chapter.title, script) }, percent(it.fraction), Modifier.windowInsetsPadding(safe.only(WindowInsetsSides.Top))) }
         }
         AnimatedVisibility(
             chrome,

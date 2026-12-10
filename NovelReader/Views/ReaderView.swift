@@ -151,7 +151,7 @@ struct ReaderView: View {
         .preferredColorScheme(settings.forcedColorScheme(for: theme))
         .overlay(alignment: .top) {
             if showControls, let model {
-                ReaderTitleCapsule(model: model, fallbackTitle: book.shownName)
+                ReaderTitleCapsule(model: model, fallbackTitle: book.shownName, script: metrics.script)
             }
         }
         .overlay(alignment: .bottom) {
@@ -1010,6 +1010,7 @@ struct ReaderView: View {
 private struct ReaderTitleCapsule: View {
     let model: ReaderModel
     let fallbackTitle: String
+    let script: ChineseScript
 
     var body: some View {
         HStack(spacing: 10) {
@@ -1019,7 +1020,7 @@ private struct ReaderTitleCapsule: View {
             // reader can place, which is the one thing it is for. Wrapping costs a
             // strip of text only while the controls are up, and only for the titles
             // that need it.
-            Text(model.currentLoadedChapter?.chapter.title ?? fallbackTitle)
+            ReaderTitleText(title: model.currentLoadedChapter?.chapter.title ?? fallbackTitle, script: script)
             if let fraction = model.currentFraction {
                 Text(verbatim: TextAnchor.shareText(fraction))
                     .monospacedDigit()
@@ -1034,6 +1035,15 @@ private struct ReaderTitleCapsule: View {
         .padding(.top, 6)
         .accessibilityIdentifier("reader.chapterTitle")
         .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
+
+private struct ReaderTitleText: View {
+    let title: String
+    let script: ChineseScript
+
+    var body: some View {
+        Text(ChineseText.rendered(title, in: script))
     }
 }
 

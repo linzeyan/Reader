@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.zeyanlin.novelreader.data.Book
 import com.zeyanlin.novelreader.data.Chapter
 import com.zeyanlin.novelreader.services.BookExporter
+import com.zeyanlin.novelreader.services.ChineseText
 import com.zeyanlin.novelreader.services.FeedService
 import com.zeyanlin.novelreader.siterules.SiteRule
 import kotlinx.coroutines.CancellationException
@@ -316,7 +317,7 @@ fun BookScreen(bookId: String) {
                             Cell(edge, onClick = { nav.push(Route.Reader(b.id)) }, verticalPadding = 11.dp) {
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text("上次讀到", style = Type.caption2, color = p.secondary)
-                                    Text(last!!.title, style = Type.body, color = p.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(shownTitle(last!!.title), style = Type.body, color = p.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 b.lastReadFraction?.let {
                                     Text(percent(it), style = Type.caption.copy(fontFeatureSettings = TABULAR), color = p.secondary)
@@ -383,13 +384,19 @@ fun BookScreen(bookId: String) {
     }
 }
 
+@Composable
+private fun shownTitle(title: String): String {
+    val script = app().reader.chineseScript
+    return remember(title, script) { ChineseText.rendered(title, script) }
+}
+
 /** A catalog row's text: primary once downloaded, secondary until then, as on iOS; 「新」 when [marked] ([Chapter.isMarked]). */
 @Composable
 fun ChapterTitle(chapter: Chapter, marked: Boolean, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
     val downloaded = chapter.downloadedAt != null
     Text(
-        chapter.title, style = Type.body, color = if (downloaded) p.label else p.secondary,
+        shownTitle(chapter.title), style = Type.body, color = if (downloaded) p.label else p.secondary,
         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier,
     )
     if (marked) {
@@ -411,7 +418,7 @@ private fun RowScope.ArticleTitle(chapter: Chapter, modifier: Modifier = Modifie
     val p = LocalPalette.current
     val downloaded = chapter.downloadedAt != null
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(chapter.title, style = Type.body, color = if (downloaded) p.label else p.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(shownTitle(chapter.title), style = Type.body, color = if (downloaded) p.label else p.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         chapter.publishedAt?.let {
             Text(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it)), style = Type.caption2, color = p.tertiary)
         }

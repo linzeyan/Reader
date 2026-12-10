@@ -440,7 +440,7 @@ struct BookDetailView: View {
                     Text("book.lastRead")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    Text(chapter.title).lineLimit(1)
+                    Text(ChineseText.rendered(chapter.title, in: ReaderSettings.shared.chineseScript)).lineLimit(1)
                 }
                 Spacer()
                 // Only where the position was recorded finely enough to have one — see
@@ -844,7 +844,7 @@ struct ChapterRow: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(chapter.title)
+                Text(ChineseText.rendered(chapter.title, in: ReaderSettings.shared.chineseScript))
                     // Two lines for an article, one for a chapter. A chapter is numbered
                     // and a truncated one is still identifiable; a headline truncated at
                     // half is the part of the row a reader is choosing by.
