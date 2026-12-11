@@ -422,7 +422,10 @@ class DownloadManager(
                 // One unreadable chapter is set aside and reported, but a streak is no longer
                 // about chapters — a clearance that did not take fails every one. So the book is
                 // held, every chapter set aside back in front, and the books behind it carry on.
-                if (noteChapterFailed(host)) {
+                if (e is BookService.ServiceError.Refused) {
+                    trace("dl refused left=${job.remaining.size + job.failed.size}")
+                    holdActive(describe(e), host)
+                } else if (noteChapterFailed(host)) {
                     trace("dl streak left=${job.remaining.size + job.failed.size}")
                     holdActive("連續多章下載失敗，已暫停：${describe(e)}", host)
                 } else {

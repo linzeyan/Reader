@@ -22,6 +22,7 @@ final class BookService {
         case noTitle
         case emptyCatalog
         case emptyChapter
+        case refused
 
         var errorDescription: String? {
             switch self {
@@ -29,6 +30,7 @@ final class BookService {
             case .noTitle: return String(localized: "error.noTitle")
             case .emptyCatalog: return String(localized: "error.emptyCatalog")
             case .emptyChapter: return String(localized: "error.emptyChapter")
+            case .refused: return String(localized: "error.refused")
             }
         }
     }
@@ -169,6 +171,7 @@ final class BookService {
             from: Self.replacing(rule.chapter?.replacements, in: payload.paragraphs)
         )
         guard !paragraphs.isEmpty else { throw ServiceError.emptyChapter }
+        guard !Self.isRefusalPage(paragraphs) else { throw ServiceError.refused }
         // The page names the chapter too, and names it in full where the catalog
         // truncated. Written here because this is the only moment both halves are in
         // hand, and swallowed on failure: a chapter the reader is waiting for must not
@@ -177,6 +180,12 @@ final class BookService {
             try? repo.updateChapterTitle(chapterId: chapter.id, to: fuller)
         }
         return paragraphs
+    }
+
+    nonisolated static func isRefusalPage(_ paragraphs: [String]) -> Bool {
+        paragraphs.contains {
+            $0.hasPrefix("Cloudflare Ray ID:") || $0 == "Performance & security by Cloudflare"
+        }
     }
 
     // MARK: - Chapter images

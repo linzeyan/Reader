@@ -2386,7 +2386,9 @@ final class ReaderModel {
                 titleLink: articleLink(of: chapter)
             )
         }
-        guard let text = await storedParagraphs(for: chapter), !text.isEmpty else { return nil }
+        guard let text = await storedParagraphs(for: chapter), !text.isEmpty,
+              !BookService.isRefusalPage(text)
+        else { return nil }
         return LoadedChapter(
             chapter: chapter, paragraphs: text, titleLink: articleLink(of: chapter)
         )

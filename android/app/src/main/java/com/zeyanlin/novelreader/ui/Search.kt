@@ -244,10 +244,7 @@ fun SearchScreen() {
                 }
             }
         }
-        if (!searched) {
-            gap(20.dp)
-            item { Cell(Edge.ONLY) { Text("輸入關鍵字後按鍵盤上的搜尋。", style = Type.footnote, color = p.secondary) } }
-        }
+        if (!searched) footer("輸入關鍵字後按鍵盤上的搜尋。")
         val ranked = outcomes.withIndex()
             .sortedWith(compareBy({ SearchRanking.tier(it.value) }, { it.index }))
             .map { it.value }
@@ -273,9 +270,7 @@ fun SearchScreen() {
                         Text(outcome.failure, style = Type.footnote, color = p.orange)
                     }
                 }
-                outcome.results.isEmpty() -> item(key = "none:${outcome.siteId}") {
-                    Cell(Edge.ONLY) { Text("沒有結果", style = Type.footnote, color = p.secondary) }
-                }
+                outcome.results.isEmpty() -> footer("沒有結果")
                 else -> group(outcome.results, key = { "${outcome.siteId}:${it.id}" }) { result, edge ->
                     val busy = result.id in adding
                     val added = result.id in onShelf

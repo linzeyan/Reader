@@ -51,12 +51,10 @@ struct FeedRetentionView: View {
                     Text("retention.unread.footer")
                 }
 
-                Section {
-                    Text("retention.protected.footer")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } header: {
+                Section {} header: {
                     Text("retention.protected")
+                } footer: {
+                    Text("retention.protected.footer")
                 }
             }
         }

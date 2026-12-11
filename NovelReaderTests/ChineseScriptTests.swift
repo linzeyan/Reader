@@ -115,6 +115,29 @@ final class ChineseScriptTests: XCTestCase {
         XCTAssertEqual(ChineseText.rendered("北斗七星", in: script(.characters, .simplified)), "北斗七星")
     }
 
+    // fb20261211a: 「魁星踢斗」 read 「魁星踢鬥」 in 1.11.2. Fixing set phrases one report at a
+    // time leaves every other idiom with 斗/于/征/只/干/发 in it wrong, so the table now
+    // carries the sayings from idiom lists, and each of its rows must actually apply.
+    func test_regression_fb20261211a_setPhrasesKeepTheirCharacters() {
+        let served = [
+            "魁星踢斗": "魁星踢斗", "魁星踢鬥": "魁星踢斗",
+            "外强中干": "外強中乾", "斗酒只鸡": "斗酒隻雞", "解铃还须系铃人": "解鈴還須繫鈴人",
+            "皇天后土": "皇天后土", "削发披缁": "削髮披緇", "干柴烈火": "乾柴烈火",
+        ]
+        for depth in [ChineseScript.Depth.characters, .phrases] {
+            for (text, expected) in served {
+                XCTAssertEqual(ChineseText.rendered(text, in: script(depth, .traditional)), expected, "\(depth)")
+            }
+        }
+        let url = Bundle.main.url(forResource: "TWCorrections", withExtension: "txt")!
+        let rows = try! String(contentsOf: url, encoding: .utf8).split(separator: "\n")
+            .map { $0.split(separator: "\t").map(String.init) }.filter { $0.count == 2 }
+        XCTAssertGreaterThan(rows.count, 300)
+        for row in rows {
+            XCTAssertEqual(ChineseText.corrected(row[0]), row[1])
+        }
+    }
+
     func testLeavesTextWithNoChineseInItUntouched() {
         let english = "Chapter 17 — The Crossing"
         XCTAssertEqual(ChineseText.rendered(english, in: script(.phrases, .traditional)), english)

@@ -42,12 +42,9 @@ struct DeriveRuleView: View {
                 .disabled(urlText.trimmed.isEmpty || isWorking)
                 .accessibilityIdentifier("derive.analyse")
             } footer: {
-                Text("derive.footer")
-            }
-
-            if let error {
-                Section {
-                    Text(error).font(.footnote).foregroundStyle(.red)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("derive.footer")
+                    if let error { Text(error).foregroundStyle(.red) }
                 }
             }
 

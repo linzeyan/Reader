@@ -153,12 +153,8 @@ struct SearchView: View {
                         Text(rule.name).tag(Scope.site(rule.id))
                     }
                 }
-            }
-
-            if !hasSearched {
-                Section {
-                    Text("search.hint").font(.footnote).foregroundStyle(.secondary)
-                }
+            } footer: {
+                if !hasSearched { Text("search.hint") }
             }
 
             ForEach(ranked) { outcome in
@@ -173,8 +169,6 @@ struct SearchView: View {
                         Label(message(for: failure), systemImage: "exclamationmark.triangle")
                             .font(.footnote)
                             .foregroundStyle(.orange)
-                    } else if outcome.results.isEmpty {
-                        Text("search.noResults").font(.footnote).foregroundStyle(.secondary)
                     } else {
                         ForEach(outcome.results) { result in
                             Button { add(result) } label: { ResultRow(result: result) }
@@ -186,6 +180,8 @@ struct SearchView: View {
                         Text(outcome.siteName)
                         if pending.contains(outcome.siteId) { ProgressView().controlSize(.mini) }
                     }
+                } footer: {
+                    if outcome.failure == nil && outcome.results.isEmpty { Text("search.noResults") }
                 }
             }
 

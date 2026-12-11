@@ -589,7 +589,10 @@ final class DownloadManager {
                 // and the books behind it carry on. The chapters the streak set
                 // aside go back in front of the one that hit the limit: none of
                 // them was given a fair attempt.
-                if noteChapterFailed(on: host) {
+                if case BookService.ServiceError.refused = error {
+                    trace.note("dl refused left=\(job.remaining.count + job.failed.count)")
+                    holdActive(note: error.localizedDescription, on: host)
+                } else if noteChapterFailed(on: host) {
                     trace.note(
                         "dl streak left=\(job.remaining.count + job.failed.count) "
                             + "err=\(WebFetcher.traceName(of: error))"

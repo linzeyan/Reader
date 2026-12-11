@@ -132,7 +132,7 @@ final class ChapterCache {
         return await Task.detached(priority: .userInitiated) {
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
             let paragraphs = text.components(separatedBy: "\n").filter { !$0.isEmpty }
-            guard !paragraphs.isEmpty else { return nil }
+            guard !paragraphs.isEmpty, !BookService.isRefusalPage(paragraphs) else { return nil }
             Self.touch(url)
             return paragraphs
         }.value

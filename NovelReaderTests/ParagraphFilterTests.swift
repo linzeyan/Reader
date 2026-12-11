@@ -49,6 +49,24 @@ final class ParagraphFilterTests: XCTestCase {
         XCTAssertEqual(kept, ["內文一"])
     }
 
+    // fb20261211b: czbooks answered chapters 2 and 3 with Cloudflare's 1015 "You are being
+    // rate limited" page in 1.11.2, the app kept it as their text, and with the chapter
+    // already on disk it never asked for the real one again.
+    func test_regression_fb20261211b_aRateLimitPageIsNotAChapter() {
+        let refused = [
+            "Error", "1015", "Ray ID: a682f3555877a1a1 •", "2026-12-11 07:59:32 UTC",
+            "You are being rate limited", "What happened?",
+            "The owner of this website (czbooks.net) has banned you temporarily from accessing this website.",
+            "Please see", "this troubleshooting page", "for more details.",
+            "Was this page helpful?", "Yes", "No", "Thank you for your feedback!",
+            "Cloudflare Ray ID: a682f3555877a1a1", "•", "Your IP:", "Click to reveal",
+            "2001:db8::1", "•", "Performance & security by Cloudflare",
+        ]
+        XCTAssertTrue(BookService.isRefusalPage(refused))
+        XCTAssertFalse(BookService.isRefusalPage(chapter))
+        XCTAssertFalse(BookService.isRefusalPage(["他說網站用了 Cloudflare，Ray ID 是什麼也不知道。"]))
+    }
+
     // MARK: - replacements
 
     /// The site these exist for typesets its text for a vertical reader. Laid out

@@ -511,14 +511,8 @@ fun SitesScreen() {
             }
         },
     ) {
-        if (failures.isNotEmpty()) {
-            group(failures, key = { "failure:$it" }) { message, edge ->
-                Cell(edge) { Text(message, style = Type.footnote, color = p.red) }
-            }
-        }
-        if (rules.isEmpty() && subscriptions.isEmpty()) {
-            item { Cell(Edge.ONLY) { Text("尚未加入任何來源", style = Type.body, color = p.secondary) } }
-        }
+        for (message in failures) footer(message, alarming = true)
+        if (rules.isEmpty() && subscriptions.isEmpty()) footer("尚未加入任何來源")
         for ((kind, name) in listOf(SiteRule.Kind.NOVEL to "小說", SiteRule.Kind.COMIC to "漫畫")) {
             val list = rules.filter { it.kind == kind }
             if (list.isEmpty()) continue
@@ -597,10 +591,7 @@ private fun RemoteRuleSheet(onDismiss: () -> Unit) {
             LazyColumn(Modifier.fillMaxSize()) {
                 item { Cell(Edge.ONLY) { UrlField(text, { text = it }, "規則檔網址") } }
                 footer("貼上一個規則檔（JSON）的網址，App 會下載並加入來源。")
-                problem?.let {
-                    gap(20.dp)
-                    item { Cell(Edge.ONLY) { Text(it, style = Type.footnote, color = p.red) } }
-                }
+                problem?.let { footer(it, alarming = true) }
             }
             if (working) Spinner(Modifier.align(Alignment.Center))
         }
@@ -656,10 +647,7 @@ fun DeriveRuleScreen() {
             }
         }
         footer("貼上任一本書的書籍頁網址。App 會實際打開該頁，推導出這個站台的規則，並先讓你確認結果。")
-        error?.let {
-            gap(20.dp)
-            item { Cell(Edge.ONLY) { Text(it, style = Type.footnote, color = p.red) } }
-        }
+        error?.let { footer(it, alarming = true) }
         draft?.let { found -> derivePreview(found) { rule ->
             try {
                 app.sites.import(SiteRule.json.encodeToString(SiteRule.serializer(), rule))
@@ -840,10 +828,7 @@ fun SiteScreen(id: String) {
                 }
             }
             footer("App 會用這個關鍵字實際在站上搜一次，從站方自己的搜尋框推導出規則。請填一本這個站確實有的書名。")
-            error?.let {
-                gap(20.dp)
-                item { Cell(Edge.ONLY) { Text(it, style = Type.footnote, color = p.red) } }
-            }
+            error?.let { footer(it, alarming = true) }
             derived?.let { found ->
                 header("確認結果")
                 group(found.sampleTitles) { title, edge -> Cell(edge) { Text(title, style = Type.footnote, color = p.label) } }

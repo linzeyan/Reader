@@ -290,19 +290,7 @@ struct BookDetailView: View {
     private func catalogSection(_ catalog: BookCatalog) -> some View {
         Section {
             if let lastRead = catalog.lastRead { lastReadRow(lastRead) }
-            if chapters.isEmpty {
-                let loading: LocalizedStringKey = current.kind == .feed
-                    ? "book.articles.loading" : "book.catalog.loading"
-                let empty: LocalizedStringKey = current.kind == .feed
-                    ? "book.articles.empty" : "book.catalog.empty"
-                // Nothing before the stored catalog has been read. That read lands a
-                // moment after the push, and "no chapters, try refreshing" during the
-                // push is a claim about a book that may have eighteen hundred of them.
-                if hasLoaded || isRefreshing {
-                    Text(isRefreshing ? loading : empty)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
+            if !chapters.isEmpty {
                 // Read into a local before the loop: `lastReadIndex` is computed, and
                 // computing it scans the catalog, so touching it per row makes drawing
                 // a thirteen-hundred-chapter list quadratic.
@@ -327,6 +315,17 @@ struct BookDetailView: View {
                 // Absent while there is no catalog: there is nothing to put in an
                 // order yet.
                 if !chapters.isEmpty { orderToggle }
+            }
+        } footer: {
+            // Nothing before the stored catalog has been read. That read lands a
+            // moment after the push, and "no chapters, try refreshing" during the
+            // push is a claim about a book that may have eighteen hundred of them.
+            if chapters.isEmpty && (hasLoaded || isRefreshing) {
+                if isRefreshing {
+                    Text(current.kind == .feed ? LocalizedStringKey("book.articles.loading") : "book.catalog.loading")
+                } else {
+                    Text(current.kind == .feed ? LocalizedStringKey("book.articles.empty") : "book.catalog.empty")
+                }
             }
         }
     }

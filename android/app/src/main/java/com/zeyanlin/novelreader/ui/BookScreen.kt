@@ -300,8 +300,8 @@ fun BookScreen(bookId: String) {
                 }
             }
             when {
-                list == null || (list.isEmpty() && refreshing) -> item { CatalogNote(if (feed) "正在讀取訂閱源…" else "正在讀取目錄…") }
-                list.isEmpty() -> item { CatalogNote(if (feed) "還沒有取得文章，試試重新整理。" else "沒有取得章節，試試重新整理。") }
+                list == null || (list.isEmpty() && refreshing) -> footer(if (feed) "正在讀取訂閱源…" else "正在讀取目錄…")
+                list.isEmpty() -> footer(if (feed) "還沒有取得文章，試試重新整理。" else "沒有取得章節，試試重新整理。")
                 else -> {
                     val trimmed = query.trim()
                     // No pinned row while searching: the list is being used to find something, and a
@@ -445,11 +445,6 @@ private fun OrderToggle(descending: Boolean, onToggle: () -> Unit) {
         Icon(if (descending) Symbols.ArrowUp else Symbols.ArrowDown, null, Modifier.size(14.dp), tint = p.accent)
         Text(if (descending) "倒序" else "正序", style = Type.caption2, color = p.accent)
     }
-}
-
-@Composable
-private fun CatalogNote(text: String) {
-    Cell(Edge.ONLY) { Text(text, style = Type.body, color = LocalPalette.current.secondary) }
 }
 
 private const val DESCENDING = "catalog.descending."

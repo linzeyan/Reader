@@ -3519,6 +3519,30 @@
         }
       }
     },
+    "error.refused" : {
+      "comment" : "The site answered a chapter with a rate-limit or block page instead of its text.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The site is turning requests away for now. Try again later."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网站暂时拒绝请求，请稍后再试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "網站暫時拒絕請求，請稍後再試。"
+          }
+        }
+      }
+    },
     "feed.article.untitled" : {
       "comment" : "Stands in for an article the feed published with no title.",
       "extractionState" : "manual",

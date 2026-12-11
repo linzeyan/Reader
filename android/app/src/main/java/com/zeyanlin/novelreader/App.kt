@@ -332,7 +332,9 @@ class App : Application() {
             library.markDownloaded(chapter.id)
             return DownloadManager.Fetched(pages.size, pages.count { it == null })
         }
-        if (library.stampIfKept(chapter.id) > 0) return DownloadManager.Fetched(null, 0)
+        val keptIsRefusal = library.cachedParagraphs(chapter.id)
+            ?.let { BookService.isRefusalPage(Json.decodeFromString<List<String>>(it)) } == true
+        if (!keptIsRefusal && library.stampIfKept(chapter.id) > 0) return DownloadManager.Fetched(null, 0)
         val fetched = service.chapterParagraphs(rule, chapter.url)
         Chapter.fullerTitle(fetched.title, chapter.title)?.let { runCatching { library.updateChapterTitle(chapter.id, it) } }
         library.storeDownload(chapter.id, Json.encodeToString(fetched.paragraphs))
@@ -834,10 +836,12 @@ class App : Application() {
 
     /** A chapter's text: the kept copy if there is one, else the site's, kept for next time. */
     suspend fun paragraphs(book: Book, chapter: Chapter): List<String> {
-        library.cachedParagraphs(chapter.id)?.let {
-            library.touchText(chapter.id)
-            return Json.decodeFromString(it)
-        }
+        library.cachedParagraphs(chapter.id)?.let { Json.decodeFromString<List<String>>(it) }
+            ?.takeUnless { BookService.isRefusalPage(it) }
+            ?.let {
+                library.touchText(chapter.id)
+                return it
+            }
         // A file has no site to fall back to: its text is gone, and only the file brings it back.
         if (book.isLocal) throw LocalBookError.ContentDeleted()
         // An article's text arrives with the feed or not at all; the reader offers the page instead.
@@ -897,5 +901,6 @@ fun describe(error: Throwable): String = when (error) {
     is BookService.ServiceError.NoTitle -> "讀不到書名，這個頁面可能不是書籍頁。"
     is BookService.ServiceError.EmptyCatalog -> "目錄沒有可用的章節連結。"
     is BookService.ServiceError.EmptyChapter -> "讀不到章節內容。"
+    is BookService.ServiceError.Refused -> "網站暫時拒絕請求，請稍後再試。"
     else -> error.message ?: error.javaClass.simpleName
 }

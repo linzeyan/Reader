@@ -25,6 +25,7 @@ class BookService(private val fetcher: WebFetcher) {
         class NoTitle : ServiceError("no title")
         class EmptyCatalog : ServiceError("empty catalog")
         class EmptyChapter : ServiceError("empty chapter")
+        class Refused : ServiceError("refused")
     }
 
     /** One row of the chapter index, as the catalog says it. */
@@ -90,10 +91,14 @@ class BookService(private val fetcher: WebFetcher) {
             replacing(rule.chapter?.replacements, payload.paragraphs),
         )
         if (paragraphs.isEmpty()) throw ServiceError.EmptyChapter()
+        if (isRefusalPage(paragraphs)) throw ServiceError.Refused()
         return ChapterText(payload.title, paragraphs)
     }
 
     companion object {
+        fun isRefusalPage(paragraphs: List<String>): Boolean =
+            paragraphs.any { it.startsWith("Cloudflare Ray ID:") || it == "Performance & security by Cloudflare" }
+
         /**
          * Turns what the extractor found on a catalog page into chapter index rows. Links go
          * through `idPatterns.chapterId` rather than being trusted wholesale: a selector broad

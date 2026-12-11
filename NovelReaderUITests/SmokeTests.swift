@@ -294,6 +294,18 @@ final class SmokeTests: XCTestCase {
                       "The scope picker row should be present")
     }
 
+    // fb20261211c: before the first search, 「輸入關鍵字後按鍵盤上的搜尋。」 sat in a card of its
+    // own under the scope picker and read as a second search field. A hint is a footer;
+    // the only row on the screen is the one that does something.
+    func test_regression_fb20261211c_theSearchHintIsNotARow() {
+        searchTab.tap()
+        XCTAssertTrue(app.cells.firstMatch.waitForExistence(timeout: 5))
+        // XCUITest lists a list footer as a Cell too; a row is at least 44 pt tall, a
+        // one-line footer is not.
+        let rows = app.cells.allElementsBoundByIndex.filter { $0.frame.height >= 44 }
+        XCTAssertEqual(rows.count, 1, "only the scope picker is a row before a search")
+    }
+
     /// The full path a reader actually takes: paste a link, land in the catalog,
     /// open the reader, see text.
     ///

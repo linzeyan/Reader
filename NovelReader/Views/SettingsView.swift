@@ -230,17 +230,18 @@ struct SiteListView: View {
     var body: some View {
         List {
             if let error {
-                Section { Text(error).font(.footnote).foregroundStyle(.red) }
+                Section {} footer: { Text(error).foregroundStyle(.red) }
             }
             if !failures.isEmpty {
-                Section {
-                    ForEach(failures, id: \.self) { Text($0).font(.footnote).foregroundStyle(.red) }
+                Section {} footer: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(failures, id: \.self) { Text($0) }
+                    }
+                    .foregroundStyle(.red)
                 }
             }
             if env.sites.rules.isEmpty && subscriptions.isEmpty {
-                Section {
-                    Text("settings.sources.empty").foregroundStyle(.secondary)
-                }
+                Section {} footer: { Text("settings.sources.empty") }
             }
             // Split by medium, and headed even when only one medium is installed:
             // which shelf a source feeds is the thing a reader wants to check here,

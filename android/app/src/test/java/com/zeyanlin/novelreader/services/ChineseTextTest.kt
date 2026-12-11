@@ -3,6 +3,7 @@ package com.zeyanlin.novelreader.services
 import com.zeyanlin.novelreader.services.ChineseScript.Depth
 import com.zeyanlin.novelreader.services.ChineseScript.Target
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
 
@@ -103,12 +104,30 @@ class ChineseTextTest {
         assertEquals("北斗七星", ChineseText.rendered("北斗七星", ChineseScript(Depth.CHARACTERS, Target.SIMPLIFIED)))
     }
 
+    /** The iOS fb20261211a: 「魁星踢斗」 read 「魁星踢鬥」, and the idiom rows of the table must each apply. */
+    @Test
+    fun regression_fb20261211a_setPhrasesKeepTheirCharacters() {
+        val served = mapOf(
+            "魁星踢斗" to "魁星踢斗", "魁星踢鬥" to "魁星踢斗",
+            "外强中干" to "外強中乾", "斗酒只鸡" to "斗酒隻雞", "解铃还须系铃人" to "解鈴還須繫鈴人",
+            "皇天后土" to "皇天后土", "削发披缁" to "削髮披緇", "干柴烈火" to "乾柴烈火",
+        )
+        for (depth in listOf(Depth.CHARACTERS, Depth.PHRASES)) {
+            for ((text, expected) in served) {
+                assertEquals("$depth: $text", expected, ChineseText.rendered(text, ChineseScript(depth, Target.TRADITIONAL)))
+            }
+        }
+        val rows = resource("TWCorrections.txt").lines().filter { '\t' in it }.map { it.split('\t') }
+        assertTrue(rows.size > 300)
+        for ((key, value) in rows) assertEquals(key, value, ChineseText.corrected(key))
+    }
+
     /** One table for both apps, and every entry as long as what it replaces, or a reading position slides. */
     @Test
     fun correctionTableIsTheIOSOneAndKeepsLengths() {
         val shared = java.io.File("../../NovelReader/Services/TWCorrections.txt").readText()
         assertEquals(shared, resource("TWCorrections.txt"))
-        for (line in shared.lines().filter { it.isNotEmpty() }) {
+        for (line in shared.lines().filter { '\t' in it }) {
             val (key, value) = line.split('\t')
             assertEquals(line, key.length, value.length)
         }
