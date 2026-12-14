@@ -2,7 +2,7 @@
 #
 # Quick start after clone:
 #   make setup      # install xcodegen (if needed) + generate NovelReader.xcodeproj
-#   make test       # run the unit test suite (boots a simulator if none is running)
+#   make test       # run the unit test suite (boots the simulator and leaves it running)
 #   make run        # build, install, and launch the app on a simulator
 #
 # NovelReader.xcodeproj is generated from project.yml via xcodegen — it is not
@@ -107,6 +107,7 @@ build: generate ## Compile the app for the simulator
 		-derivedDataPath $(DERIVED) build
 
 test: generate ## Run unit tests (XCTest)
+	@xcrun simctl boot "$(SIMULATOR)" 2>/dev/null || true
 	@# Tests need a concrete simulator; the generic destination is build-only.
 	xcodebuild test -project $(PROJECT) \
 		-scheme $(SCHEME) \
@@ -117,6 +118,7 @@ test: generate ## Run unit tests (XCTest)
 		-enableCodeCoverage YES
 
 test-ui: generate ## Run the UI smoke walk (boots the app; no network needed)
+	@xcrun simctl boot "$(SIMULATOR)" 2>/dev/null || true
 	xcodebuild test -project $(PROJECT) \
 		-scheme $(SCHEME) \
 		-configuration $(CONFIGURATION) \
@@ -125,6 +127,7 @@ test-ui: generate ## Run the UI smoke walk (boots the app; no network needed)
 		-only-testing:NovelReaderUITests
 
 test-ui-live: generate ## Run the UI walk including the network-dependent read-a-book path
+	@xcrun simctl boot "$(SIMULATOR)" 2>/dev/null || true
 	TEST_RUNNER_NOVELREADER_LIVE=1 \
 	xcodebuild test -project $(PROJECT) \
 		-scheme $(SCHEME) \
@@ -134,6 +137,7 @@ test-ui-live: generate ## Run the UI walk including the network-dependent read-a
 		-only-testing:NovelReaderUITests
 
 test-soak: generate ## Run the half-hour tap walk (worth it only with a probe kit in the app)
+	@xcrun simctl boot "$(SIMULATOR)" 2>/dev/null || true
 	@# Excluded from `make test-ui` on purpose: half an hour of taps, and on its own it
 	@# only claims the page never stopped moving — which the short walks already ask for
 	@# the price of a minute. Its real verdict is read out of the probe log afterwards.
@@ -146,6 +150,7 @@ test-soak: generate ## Run the half-hour tap walk (worth it only with a probe ki
 		-only-testing:NovelReaderUITests/ReaderLongSessionTapTests/testAMultiHourReadingSessionCompressed
 
 test-probe: generate ## Run the probe walk with the [DEBUG-ap1] heartbeat kit armed
+	@xcrun simctl boot "$(SIMULATOR)" 2>/dev/null || true
 	@# Drives taps with no XCUI queries between them — a query is an accessibility
 	@# snapshot, which blocks the app's main thread for seconds, which is the very
 	@# thing the probe measures. The verdict is the log, not the exit code:
@@ -161,6 +166,7 @@ test-probe: generate ## Run the probe walk with the [DEBUG-ap1] heartbeat kit ar
 		-only-testing:NovelReaderUITests/ReaderLongSessionTapTests/testProbeRunAtReadingPace
 
 test-live: generate ## Run the opt-in live site checks (needs a network; slow)
+	@xcrun simctl boot "$(SIMULATOR)" 2>/dev/null || true
 	@# Excluded from `make test` on purpose: these fail on site redesigns and
 	@# Cloudflare challenges, which must never turn a code regression green.
 	@# TEST_RUNNER_ is xcodebuild's prefix for "pass this into the test process".
@@ -174,6 +180,7 @@ test-live: generate ## Run the opt-in live site checks (needs a network; slow)
 		-only-testing:NovelReaderTests/LiveComicSiteTests
 
 test-live-feeds: generate ## Time a cold subscribe to a real shelf of feeds (needs a network)
+	@xcrun simctl boot "$(SIMULATOR)" 2>/dev/null || true
 	@# Separate from `test-live`: that one needs the site rules a Debug build copies in
 	@# from the notes repo, and this needs nothing but an internet connection. Its verdict
 	@# is the report it prints, not the exit code — see LiveFeedTests.

@@ -122,6 +122,36 @@ class ChineseTextTest {
         for ((key, value) in rows) assertEquals(key, value, ChineseText.corrected(key))
     }
 
+    /** The iOS fb20261212a: a site's traditional text read 頭發, 隻要, 緻盲, 小醜, while 回頭發現 and 喉頭發乾 are right. */
+    @Test
+    fun regression_fb20261212a_fixesHairOnlyBlindingAndClown() {
+        val served = mapOf(
+            "她的頭發" to "她的頭髮", "隻要你願意" to "只要你願意", "緻盲效果" to "致盲效果", "像個小醜" to "像個小丑",
+            "頭發花白" to "頭髮花白",
+            "他回頭發現" to "他回頭發現", "喉頭發乾" to "喉頭發乾", "他點頭發誓" to "他點頭發誓",
+            "裡頭發生了什麼" to "裡頭發生了什麼", "一樁小醜聞" to "一樁小醜聞",
+        )
+        for (depth in listOf(Depth.CHARACTERS, Depth.PHRASES)) {
+            for ((text, expected) in served) {
+                assertEquals("$depth: $text", expected, ChineseText.rendered(text, ChineseScript(depth, Target.TRADITIONAL)))
+            }
+        }
+    }
+
+    /** The iOS fb20261214a: the site writes every 致 as 緻 (導緻), so 緻 is folded back except in 精緻, 細緻, 緻密, 標緻. */
+    @Test
+    fun regression_fb20261214a_zhiIsOnlyFineInItsOwnWords() {
+        val served = mapOf(
+            "導緻失敗" to "導致失敗", "意見一緻" to "意見一致", "以緻於" to "以致於", "緻命一擊" to "致命一擊",
+            "精緻的盒子" to "精緻的盒子", "細緻入微" to "細緻入微", "結構緻密" to "結構緻密", "長得標緻" to "長得標緻", "沿途景緻" to "沿途景致", "閒情逸緻" to "閒情逸致", "閒情逸致" to "閒情逸致",
+        )
+        for (depth in listOf(Depth.CHARACTERS, Depth.PHRASES)) {
+            for ((text, expected) in served) {
+                assertEquals("$depth: $text", expected, ChineseText.rendered(text, ChineseScript(depth, Target.TRADITIONAL)))
+            }
+        }
+    }
+
     /** One table for both apps, and every entry as long as what it replaces, or a reading position slides. */
     @Test
     fun correctionTableIsTheIOSOneAndKeepsLengths() {

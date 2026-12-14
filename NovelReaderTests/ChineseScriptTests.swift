@@ -138,6 +138,36 @@ final class ChineseScriptTests: XCTestCase {
         }
     }
 
+    // fb20261212a: after 1.11.3 a site's traditional text still read 頭發, 隻要, 緻盲, 小醜.
+    // 頭發 is also 頭 followed by a word starting with 發, so the second half must survive.
+    func test_regression_fb20261212a_fixesHairOnlyBlindingAndClown() {
+        let served = [
+            "她的頭發": "她的頭髮", "隻要你願意": "只要你願意", "緻盲效果": "致盲效果", "像個小醜": "像個小丑",
+            "頭發花白": "頭髮花白",
+            "他回頭發現": "他回頭發現", "喉頭發乾": "喉頭發乾", "他點頭發誓": "他點頭發誓",
+            "裡頭發生了什麼": "裡頭發生了什麼", "一樁小醜聞": "一樁小醜聞",
+        ]
+        for depth in [ChineseScript.Depth.characters, .phrases] {
+            for (text, expected) in served {
+                XCTAssertEqual(ChineseText.rendered(text, in: script(depth, .traditional)), expected, "\(depth)")
+            }
+        }
+    }
+
+    // fb20261214a: 導緻 — the site writes every 致 as 緻, so 緻 is folded back except in
+    // the words that really are 緻.
+    func test_regression_fb20261214a_zhiIsOnlyFineInItsOwnWords() {
+        let served = [
+            "導緻失敗": "導致失敗", "意見一緻": "意見一致", "以緻於": "以致於", "緻命一擊": "致命一擊",
+            "精緻的盒子": "精緻的盒子", "細緻入微": "細緻入微", "結構緻密": "結構緻密", "長得標緻": "長得標緻", "沿途景緻": "沿途景致", "閒情逸緻": "閒情逸致", "閒情逸致": "閒情逸致",
+        ]
+        for depth in [ChineseScript.Depth.characters, .phrases] {
+            for (text, expected) in served {
+                XCTAssertEqual(ChineseText.rendered(text, in: script(depth, .traditional)), expected, "\(depth)")
+            }
+        }
+    }
+
     func testLeavesTextWithNoChineseInItUntouched() {
         let english = "Chapter 17 — The Crossing"
         XCTAssertEqual(ChineseText.rendered(english, in: script(.phrases, .traditional)), english)
