@@ -272,7 +272,12 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
                 return Loaded(chapter, blocks.map { it.plainText }, article)
             }
         }
-        return Loaded(chapter, app.paragraphs(b, chapter))
+        val paragraphs = app.paragraphs(b, chapter)
+        val title = app.library.chapterTitle(chapter.id)
+        if (title == null || title == chapter.title) return Loaded(chapter, paragraphs)
+        val renamed = chapter.copy(title = title)
+        chapters = chapters.map { if (it.id == chapter.id) renamed else it }
+        return Loaded(renamed, paragraphs)
     }
 
     /** Replaces the column with one chapter and puts [to] at the top of the window. */
@@ -747,7 +752,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
         clock.run({ settings.autoTurnSeconds }, { touching || list.isScrollInProgress })
     }
 
-    fun shownText(l: Loaded) = ChapterText(l.paragraphs.map { ChineseText.rendered(it, script) })
+    fun shownText(l: Loaded) = ChapterText(l.paragraphs.map { ChineseText.rendered(it, script) }, ChineseText.rendered(l.chapter.title, script))
 
     // An article's blocks as drawn, per chapter, rebuilt when the type or the page changes.
     val uri = LocalUriHandler.current
@@ -762,10 +767,10 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
         }
     }
 
-    /** A press picks out the word under it; the grips take it from there. */
+    /** A press picks out the word under it, or the whole title; the grips take it from there. */
     fun press(hit: Hit) {
         val text = shownText(hit.loaded)
-        val at = text.start(hit.paragraph) + hit.offset
+        val at = if (hit.paragraph < 0) hit.offset.coerceIn(0, maxOf(text.title.length - 1, 0)) else text.start(hit.paragraph) + hit.offset
         val span = text.wordSelection(at, at) ?: return
         chrome = false
         picked = Picked(hit.loaded.chapter.id, hit.loaded.chapter.siteChapterId, text, span)
@@ -794,16 +799,20 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
             context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, pk.text.text(pk.span)))
             picked = null
         }
-        val stored = pk.stored ?: return listOf(
-            "劃線" to {
-                val start = pk.text.anchor(pk.span.start)
-                val end = pk.text.anchor(pk.span.end)
-                val mark = TextHighlight.make(
-                    bookId, pk.siteChapterId, start.paragraph to start.offset, end.paragraph to end.offset,
-                    pk.text.text(pk.span), System.currentTimeMillis(),
-                )
-                scope.launch { app.library.addHighlight(mark) }
-                picked = null
+        // A passage wholly in the title is copied, never marked: no anchor names the title.
+        val storable = pk.text.storable(pk.span)
+        val stored = pk.stored ?: return listOfNotNull(
+            storable?.let { span ->
+                "劃線" to {
+                    val start = pk.text.anchor(span.start)
+                    val end = pk.text.anchor(span.end)
+                    val mark = TextHighlight.make(
+                        bookId, pk.siteChapterId, start.paragraph to start.offset, end.paragraph to end.offset,
+                        pk.text.text(span), System.currentTimeMillis(),
+                    )
+                    scope.launch { app.library.addHighlight(mark) }
+                    picked = null
+                }
             },
             copy,
         )
@@ -835,6 +844,14 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
         return Hit(entry.loaded, entry.index, character)
     }
 
+    /** The title character under a point — a press there picks out the title to copy. */
+    fun titleAt(at: Offset): Hit? {
+        val item = itemAt(at.y)?.takeIf { at.y >= it.offset && at.y < it.offset + it.size } ?: return null
+        val entry = entries.getOrNull(item.index) as? TitleEntry ?: return null
+        val layout = layouts[entry.key] ?: return null
+        return Hit(entry.loaded, -1, layout.getOffsetForPosition(Offset(at.x - pad, at.y - item.offset)))
+    }
+
     /** A grip's caret, held to the passage's chapter: past it either way is its first or last character. */
     fun caretAt(pk: Picked, at: Offset): Int {
         val item = itemAt(at.y) ?: return pk.span.start
@@ -843,20 +860,23 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
             val after = loaded.indexOf(entry.loaded) > loaded.indexOfFirst { it.chapter.id == pk.chapterId }
             return if (after) pk.text.text.length else 0
         }
-        if (entry !is ParagraphEntry) return 0
         val layout = layouts[entry.key] ?: return pk.span.start
-        return pk.text.start(entry.index) + layout.getOffsetForPosition(Offset(at.x - pad, at.y - item.offset))
+        val inEntry = layout.getOffsetForPosition(Offset(at.x - pad, at.y - item.offset))
+        return if (entry is ParagraphEntry) pk.text.start(entry.index) + inEntry else minOf(inEntry, pk.text.title.length)
     }
 
     fun glyph(pk: Picked, offset: Int): Rect? {
-        val anchor = pk.text.anchor(offset)
-        val key = "p|${pk.chapterId}|${anchor.paragraph}"
+        val (key, inEntry) = if (offset < pk.text.headingLength) {
+            "t|${pk.chapterId}" to offset
+        } else {
+            pk.text.anchor(offset).let { "p|${pk.chapterId}|${it.paragraph}" to it.offset }
+        }
         val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return null
-        return layouts[key]?.glyph(anchor.offset, inset)?.translate(pad, item.offset.toFloat())
+        return layouts[key]?.glyph(inEntry, inset)?.translate(pad, item.offset.toFloat())
     }
 
     // Read through these, not captured: the column's gesture handler is set up once.
-    val pressAt by rememberUpdatedState { at: Offset -> characterAt(at)?.let { press(it) } }
+    val pressAt by rememberUpdatedState { at: Offset -> (characterAt(at) ?: titleAt(at))?.let { press(it) } }
     val tapAt by rememberUpdatedState { at: Offset -> tapMarks(characterAt(at)) }
     BackHandler(enabled = picked != null) { picked = null }
 
@@ -950,13 +970,17 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
                 items(entries, key = { it.key }, contentType = { it is TitleEntry }) { entry ->
                     val l = entry.loaded
                     when (entry) {
-                        is TitleEntry -> Text(
-                            pieces(l)?.first ?: remember(l.chapter.title, script) { AnnotatedString(ChineseText.rendered(l.chapter.title, script)) },
-                            style = titleStyle,
-                            onTextLayout = { layouts[entry.key] = it },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = side)
-                                .padding(bottom = paragraphGap + 8.dp),
-                        )
+                        is TitleEntry -> {
+                            val selected = picked?.takeIf { it.chapterId == l.chapter.id }?.let { pk -> pk.text.inHeading(pk.span) }
+                            Text(
+                                pieces(l)?.first ?: remember(l.chapter.title, script) { AnnotatedString(ChineseText.rendered(l.chapter.title, script)) },
+                                style = titleStyle,
+                                onTextLayout = { layouts[entry.key] = it },
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = side)
+                                    .drawBehind { if (selected != null) layouts[entry.key]?.let { drawSpans(it, listOf(selected to page.selection), inset) } }
+                                    .padding(bottom = paragraphGap + 8.dp),
+                            )
+                        }
                         is ParagraphEntry -> {
                             val endsChapter = entry.index == l.paragraphs.lastIndex && l !== loaded.lastOrNull()
                             val piece = pieces(l)?.second?.getOrNull(entry.index)
@@ -1416,6 +1440,7 @@ fun CatalogSheet(
     val lastReadIndex = book?.lastReadIndex(chapters)
     val state = rememberLazyListState(max(0, ordered.indexOfFirst { it.id == current?.id } - 5))
     var showOutline by remember { mutableStateOf(outline.isNotEmpty()) }
+    var previewing by remember { mutableStateOf<Chapter?>(null) }
     Sheet(onDismiss) {
         SheetBar(title, trailing = { BarTextButton("完成", bold = true, onClick = onDismiss) })
         if (outline.isNotEmpty()) {
@@ -1438,7 +1463,13 @@ fun CatalogSheet(
         }
         LazyColumn(Modifier.fillMaxSize(), state = state) {
             group(ordered, key = { it.id }) { chapter, edge ->
-                Cell(edge, onClick = { onPick(chapter) }, chevron = false) {
+                Cell(
+                    edge,
+                    onClick = { onPick(chapter) },
+                    onLongClick = if (book != null && book.kind != SiteRule.Kind.COMIC) ({ previewing = chapter }) else null,
+                    leadingSwipe = copyLinkSwipe(chapter),
+                    chevron = false,
+                ) {
                     ChapterTitle(chapter, book != null && chapter.isMarked(book.kind, lastReadIndex), Modifier.weight(1f))
                     if (chapter.id == current?.id) {
                         Spacer(Modifier.width(8.dp))
@@ -1448,6 +1479,13 @@ fun CatalogSheet(
             }
             item { Spacer(Modifier.navigationBarsPadding().height(16.dp)) }
         }
+    }
+    val shown = previewing
+    if (book != null && shown != null) {
+        ChapterPreviewDialog(book, shown, onOpen = {
+            previewing = null
+            onPick(shown)
+        }, onDismiss = { previewing = null })
     }
 }
 

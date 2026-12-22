@@ -126,4 +126,29 @@ class ChapterTextTest {
         assertEquals(long + "\n下一段", chapter.text(span))
         assertTrue(highlight(chapter, span).excerpt.let { it.length < 400 && it.endsWith("…") })
     }
+
+    // The title can be picked out and copied whole, but no anchor names it: storing any of it
+    // would put the mark back over the first paragraph's words.
+    @Test
+    fun theTitleCanBeCopiedButNotHighlighted() {
+        val titled = ChapterText(prose, "第十七章　渡口")
+        val title = titled.wordSelection(1, 1)!!
+        assertEquals("第十七章　渡口", titled.text(title))
+        assertNull(titled.storable(title))
+        assertEquals("第十七", titled.text(titled.caretSelection(0, 3)!!))
+    }
+
+    // A slide from the title into the text copies both and stores only from the first paragraph.
+    @Test
+    fun aSlideFromTheTitleStoresFromTheFirstParagraph() {
+        val titled = ChapterText(prose, "第十七章　渡口")
+        val first = titled.start(0)
+        val span = titled.wordSelection(1, first + 2)!!
+        assertEquals(0, span.start)
+        assertTrue(titled.text(span).startsWith("第十七章　渡口\n雪"))
+        val stored = titled.storable(span)!!
+        assertEquals(first, stored.start)
+        assertEquals(TextAnchor(0, 0), titled.anchor(stored.start))
+        assertEquals("anchors are the untitled text's anchors", text.anchor(text.start(1) + 3), titled.anchor(titled.start(1) + 3))
+    }
 }

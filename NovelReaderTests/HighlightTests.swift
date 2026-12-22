@@ -264,27 +264,41 @@ final class HighlightTests: XCTestCase {
         }
     }
 
-    /// The chapter heading sits before the first paragraph, so no `TextAnchor` can name
-    /// it. A highlight there would be stored pointing at paragraph 0 and would reappear
-    /// over the wrong words, so the selection has to refuse instead.
-    func testTheChapterHeadingCannotBeHighlighted() {
+    /// A press on the heading picks out the whole title so it can be copied, but no
+    /// `TextAnchor` names the heading: a highlight stored there would reappear over the
+    /// first paragraph's words, so nothing of it is storable.
+    func testTheChapterHeadingCanBeCopiedButNotHighlighted() throws {
         let text = chapterText(prose)
-        XCTAssertNil(text.word(at: 1), "the title is not part of any paragraph")
-        XCTAssertNil(text.wordSelection(from: 1, to: 2))
-        XCTAssertNil(text.caretSelection(fixed: 0, moving: 3), "not by a grip either")
+        let range = try XCTUnwrap(text.wordSelection(from: 1, to: 1))
+
+        XCTAssertEqual(text.string(in: range), "第十七章　渡口", "the whole title, nothing after it")
+        XCTAssertNil(text.storableRange(range))
+        let mark = try XCTUnwrap(ReaderMark(siteChapterId: "1", range: range, in: text))
+        XCTAssertNil(mark.selection, "the bar offers copying, not marking")
+        XCTAssertEqual(mark.text, "第十七章　渡口")
+        XCTAssertEqual(mark.range(in: text), range, "and the title is what is drawn picked out")
+
+        let partial = try XCTUnwrap(text.caretSelection(fixed: 0, moving: 3), "a grip narrows it")
+        XCTAssertEqual(text.string(in: partial), "第十七")
     }
 
-    /// A drag that began on the heading still marks text, starting at the first
-    /// paragraph: the reader asked for a passage, and the part of it that can be stored
-    /// is better than nothing happening.
+    /// A drag from the heading into the text copies both, and marks only the part an
+    /// anchor can name: from the first paragraph to the word the finger reached.
     func testADragThatBeganOnTheHeadingMarksFromTheFirstParagraph() throws {
         let text = chapterText(prose)
         let first = start(ofParagraph: 0, in: text)
         let range = try XCTUnwrap(text.wordSelection(from: 1, to: first + 2))
 
-        XCTAssertEqual(range.location, first)
-        XCTAssertTrue(NSLocationInRange(first + 2, range), "as far as the word the finger reached")
-        XCTAssertLessThanOrEqual(NSMaxRange(range), first + 3, "and not over the full stop after it")
+        XCTAssertEqual(range.location, 0, "the copy starts at the title")
+        let stored = try XCTUnwrap(text.storableRange(range))
+        XCTAssertEqual(stored.location, first)
+        XCTAssertTrue(NSLocationInRange(first + 2, stored), "as far as the word the finger reached")
+        XCTAssertLessThanOrEqual(NSMaxRange(stored), first + 3, "and not over the full stop after it")
+
+        let mark = try XCTUnwrap(ReaderMark(siteChapterId: "1", range: range, in: text))
+        XCTAssertEqual(mark.selection?.start, .start)
+        XCTAssertTrue(mark.text.hasPrefix("第十七章　渡口\n"))
+        XCTAssertEqual(mark.range(in: text), range)
     }
 
     // MARK: - What a grip moves
@@ -589,8 +603,8 @@ final class HighlightTests: XCTestCase {
             text.caretSelection(fixed: fixed, moving: column.offset(at: CGPoint(x: 10, y: -50)))
         )
         XCTAssertEqual(
-            above.location, text.paragraphRanges[0].location,
-            "a grip dragged above the heading stops at the first character of the text"
+            above.location, 0,
+            "a grip dragged above the heading stops at the first character of the heading"
         )
         let last = try XCTUnwrap(text.paragraphRanges.last)
         let below = try XCTUnwrap(text.caretSelection(

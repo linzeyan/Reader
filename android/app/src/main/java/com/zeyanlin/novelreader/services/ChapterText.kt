@@ -11,15 +11,18 @@ data class TextAnchor(val paragraph: Int, val offset: Int)
 data class Span(val start: Int, val end: Int)
 
 /**
- * One chapter's paragraphs as one string, joined by line breaks — the layout-free half of the
- * iOS `ChapterText`. A passage is a span of it, so the scrolling column and the page, which
- * share no drawing code, pick out, mark and copy the same characters. Built from the text as
- * shown: a script conversion keeps every length, so its anchors are the stored text's anchors.
+ * One chapter's [title] and paragraphs as one string, joined by line breaks — the layout-free
+ * half of the iOS `ChapterText`. A passage is a span of it, so the scrolling column and the page,
+ * which share no drawing code, pick out, mark and copy the same characters. Built from the text
+ * as shown: a script conversion keeps every length, so its anchors are the stored text's anchors.
+ * The title can be picked out and copied, but no anchor names it, so it is never stored.
  */
-class ChapterText(val paragraphs: List<String>) {
-    val text = paragraphs.joinToString("\n")
+class ChapterText(val paragraphs: List<String>, val title: String = "") {
+    /** Where the first paragraph begins: the title and the break after it. */
+    val headingLength = if (title.isEmpty()) 0 else title.length + 1
+    val text = (if (title.isEmpty()) "" else title + "\n") + paragraphs.joinToString("\n")
     private val starts = IntArray(paragraphs.size).also { starts ->
-        var at = 0
+        var at = headingLength
         paragraphs.forEachIndexed { i, p ->
             starts[i] = at
             at += p.length + 1
@@ -65,6 +68,7 @@ class ChapterText(val paragraphs: List<String>) {
      */
     fun word(at: Int): Span? {
         if (paragraphs.isEmpty() || at < 0) return null
+        if (at < headingLength) return Span(0, title.length).takeUnless { title.isBlank() }
         val anchor = anchor(at)
         val paragraph = paragraphs[anchor.paragraph]
         if (paragraph.isEmpty()) return null
@@ -90,6 +94,16 @@ class ChapterText(val paragraphs: List<String>) {
      * under the finger, in either order. Null for nothing worth marking — the ends meeting, or
      * only the gap between two paragraphs — so the caller keeps the last real passage.
      */
+    /** The part of [span] in the title, in the title's own offsets. */
+    fun inHeading(span: Span): Span? = Span(span.start, minOf(span.end, title.length)).takeIf { it.end > it.start }
+
+    /** The part of [span] an anchor can name — what a highlight stores; null for one wholly in the title. */
+    fun storable(span: Span): Span? {
+        if (paragraphs.isEmpty()) return null
+        val clipped = Span(maxOf(span.start, headingLength), span.end)
+        return if (clipped.end > clipped.start && text(clipped).isNotBlank()) clipped else null
+    }
+
     fun caretSelection(fixed: Int, moving: Int): Span? {
         if (paragraphs.isEmpty()) return null
         val a = fixed.coerceIn(0, text.length)

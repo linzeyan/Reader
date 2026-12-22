@@ -36,10 +36,36 @@ struct ReaderPlace: Equatable {
 ///
 /// Anchors rather than a composed range, because the owner holds it across rebuilds: a
 /// new type size re-lays every column, and a pair of anchors lands on the same characters
-/// afterwards where offsets into the old layout's text would only happen to.
+/// afterwards where offsets into the old layout's text would only happen to. The heading
+/// has no anchor, so the part of a passage inside it is kept as a range from the start of
+/// the chapter, where nothing but the title comes before it.
 struct ReaderMark: Equatable {
     let siteChapterId: String
-    let selection: TextSelection
+    /// What a highlight stores. Nil for a passage wholly inside the heading.
+    let selection: TextSelection?
+    let heading: NSRange?
+    /// What copying takes, heading included.
+    let text: String
+
+    init?(siteChapterId: String, range: NSRange, in chapter: ChapterText) {
+        guard let text = chapter.string(in: range) else { return nil }
+        let heading = NSIntersectionRange(range, chapter.headingRange)
+        self.heading = heading.length > 0 ? heading : nil
+        selection = chapter.storableRange(range).flatMap(chapter.selection(for:))
+        guard self.heading != nil || selection != nil else { return nil }
+        self.siteChapterId = siteChapterId
+        self.text = text
+    }
+
+    func range(in chapter: ChapterText) -> NSRange? {
+        let heading = heading.map { NSIntersectionRange($0, chapter.headingRange) }
+            .flatMap { $0.length > 0 ? $0 : nil }
+        guard let start = heading?.location ?? selection.map({ chapter.offset(for: $0.start) }),
+              let end = selection.map({ chapter.offset(for: $0.end) }) ?? heading.map(NSMaxRange),
+              end > start
+        else { return nil }
+        return NSRange(location: start, length: end - start)
+    }
 }
 
 /// What a tap landed on.
@@ -995,21 +1021,33 @@ final class ReaderScrollCoordinator {
 
     /// A long press picks out the word under the finger — see `ChapterText.word(at:)`.
     ///
-    /// Only on a paragraph: a press in the air between two of them, or on a chapter's
-    /// heading, is not a press on any word, and picking the nearest one would mark text
+    /// Only on a paragraph or the chapter's heading: a press in the air between two
+    /// paragraphs is not a press on any word, and picking the nearest one would mark text
     /// the reader never pointed at.
     func handleLongPress(at point: CGPoint) {
-        guard let config, let view, let hit = hit(point) else { return }
+        guard let config, let view,
+              let chapter = hit(point)?.chapter ?? heading(at: point)
+        else { return }
         pressHeld = true
         pressLifting = true
-        let text = hit.chapter.column.text
-        let offset = hit.chapter.column.offset(at: CGPoint(
-            x: point.x - view.textInset, y: point.y + view.readingOffset - hit.chapter.top
+        let text = chapter.column.text
+        let offset = chapter.column.offset(at: CGPoint(
+            x: point.x - view.textInset, y: point.y + view.readingOffset - chapter.top
         ))
         guard let range = text.wordSelection(from: offset, to: offset),
-              let selection = text.selection(for: range)
+              let mark = ReaderMark(siteChapterId: chapter.siteChapterId, range: range, in: text)
         else { return }
-        config.onSelect(ReaderMark(siteChapterId: hit.chapter.siteChapterId, selection: selection))
+        config.onSelect(mark)
+    }
+
+    private func heading(at point: CGPoint) -> PlacedColumn? {
+        guard let view else { return nil }
+        let inContent = point.y + view.readingOffset
+        guard let chapter = chapter(atY: inContent),
+              let first = chapter.column.paragraphFrames.first,
+              inContent - chapter.top < first.minY
+        else { return nil }
+        return chapter
     }
 
     /// The press's finger lifted, or the press was taken away.
@@ -1048,10 +1086,7 @@ final class ReaderScrollCoordinator {
         }
         guard let marked = config?.marked, marked.siteChapterId == chapter.siteChapterId
         else { return nil }
-        let text = chapter.column.text
-        let start = text.offset(for: marked.selection.start)
-        let end = text.offset(for: marked.selection.end)
-        return end > start ? NSRange(location: start, length: end - start) : nil
+        return marked.range(in: chapter.column.text)
     }
 
     /// The two ends of a passage as carets, in the chapter's column coordinates.
@@ -1109,8 +1144,10 @@ final class ReaderScrollCoordinator {
         }
         if phase == .ended {
             drag.fixed = nil
-            if let selection = chapter.column.text.selection(for: drag.range) {
-                config.onSelect(ReaderMark(siteChapterId: drag.siteChapterId, selection: selection))
+            if let mark = ReaderMark(
+                siteChapterId: drag.siteChapterId, range: drag.range, in: chapter.column.text
+            ) {
+                config.onSelect(mark)
             }
         }
         live = drag

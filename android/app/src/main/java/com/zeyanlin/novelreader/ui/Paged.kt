@@ -287,11 +287,11 @@ fun PagedChapter(
             val pageTop = map.top(page)
             val pageHeight = map.bottom(page) - pageTop
 
-            /** The paragraph and character under a point on this page; null on the title or between paragraphs. */
-            fun characterAt(at: Offset): Pair<Int, Int>? {
+            /** The paragraph and character under a point on this page, -1 for the title; null between paragraphs. */
+            fun characterAt(at: Offset, title: Boolean = false): Pair<Int, Int>? {
                 val y = at.y + pageTop
                 val i = laid.blocks.indexOfFirst { y >= it.top && y < it.top + it.height }
-                if (i < 1 || !laid.blocks[i].markable) return null
+                if (i < (if (title) 0 else 1) || !laid.blocks[i].markable) return null
                 val layout = laid.blocks[i].layout!!
                 val length = layout.layoutInput.text.length
                 if (length == 0) return null
@@ -321,15 +321,16 @@ fun PagedChapter(
                 // Short of the bottom: the bottom is the next page's first line, and a caret there
                 // puts the grip off this page, which takes it, and the drag holding it, away.
                 val y = aim.y.coerceIn(0f, map.bottom(current) - top - 1f) + top
-                val i = laid.blocks.indexOfLast { it.top <= y }.coerceAtLeast(1)
+                val i = laid.blocks.indexOfLast { it.top <= y }.coerceAtLeast(0)
                 val block = laid.blocks.getOrNull(i) ?: return 0
-                return text.start(i - 1) + (block.layout?.getOffsetForPosition(Offset(aim.x, y - block.top)) ?: 0)
+                val inBlock = block.layout?.getOffsetForPosition(Offset(aim.x, y - block.top)) ?: 0
+                return if (i == 0) minOf(inBlock, text.title.length) else text.start(i - 1) + inBlock
             }
 
             fun glyph(text: ChapterText, offset: Int): Rect? {
-                val anchor = text.anchor(offset)
-                val block = laid.blocks.getOrNull(anchor.paragraph + 1) ?: return null
-                val box = (block.layout ?: return null).glyph(anchor.offset, inset).translate(0f, block.top - pageTop)
+                val (index, inBlock) = if (offset < text.headingLength) 0 to offset else text.anchor(offset).let { it.paragraph + 1 to it.offset }
+                val block = laid.blocks.getOrNull(index) ?: return null
+                val box = (block.layout ?: return null).glyph(inBlock, inset).translate(0f, block.top - pageTop)
                 return box.takeIf { it.bottom > 0 && it.top < pageHeight }
             }
 
@@ -358,7 +359,7 @@ fun PagedChapter(
 
             val turnNow by rememberUpdatedState(turn)
             val linkNow by rememberUpdatedState { at: Offset -> linkAt(at)?.let(onLink) != null }
-            val pressNow by rememberUpdatedState { at: Offset -> characterAt(at)?.let { (p, o) -> onPress(p, o) } }
+            val pressNow by rememberUpdatedState { at: Offset -> characterAt(at, title = true)?.let { (p, o) -> onPress(p, o) } }
             val tapMarksNow by rememberUpdatedState { at: Offset -> characterAt(at).let { onTapText(it?.first, it?.second ?: 0) } }
             val chromeNow by rememberUpdatedState(chrome)
             val tapsTurn by rememberUpdatedState(pageTurn.turnsOnTap)
@@ -461,6 +462,7 @@ fun PagedChapter(
                             }
                             val layout = block.layout ?: return@forEachIndexed
                             block.piece?.background?.let { drawRect(it, origin, Size(size.width, block.height)) }
+                            if (i == 0) picked?.let { pk -> pk.text.inHeading(pk.span) }?.let { drawSpans(layout, listOf(it to palette.selection), inset, origin) }
                             if (block.markable && i > 0) {
                                 val length = layout.layoutInput.text.length
                                 val spans = marks.mapNotNull { h -> h.range(i - 1, length)?.let { it to palette.highlight } } +

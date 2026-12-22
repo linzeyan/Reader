@@ -570,6 +570,10 @@ struct LibraryRepo {
         }
     }
 
+    func chapterTitle(chapterId: String) throws -> String? {
+        try writer.read { db in try Chapter.fetchOne(db, key: chapterId)?.title }
+    }
+
     func chapters(bookId: String) throws -> [Chapter] {
         try writer.read { db in
             try Chapter.filter(Column("bookId") == bookId)

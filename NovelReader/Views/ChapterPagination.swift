@@ -674,11 +674,15 @@ extension ChapterText {
     /// dictionary rather than one character at a time), found inside the paragraph only,
     /// so a word can never reach across the separator into the next one.
     ///
-    /// Nil for anything a `TextAnchor` cannot name or a reader would not want marked: the
-    /// chapter heading, which sits before the first paragraph, and blank space — an
-    /// indent, or a paragraph that is nothing but spacing.
+    /// A position in the chapter heading picks out the whole heading.
+    ///
+    /// Nil for blank space — an indent, or a paragraph that is nothing but spacing.
     func word(at offset: Int) -> NSRange? {
-        guard let first = paragraphRanges.first, offset >= first.location else { return nil }
+        guard let first = paragraphRanges.first else { return nil }
+        if offset < first.location {
+            let heading = headingRange
+            return heading.length > 0 ? heading : nil
+        }
         let paragraph = paragraphRanges[anchor(atOffset: offset).paragraph]
         guard paragraph.length > 0 else { return nil }
         // The last position in a paragraph is the caret after its last character, which
@@ -706,14 +710,10 @@ extension ChapterText {
     /// A press and a slide: from the word the press began in to the word under the
     /// finger, whichever way the finger went.
     ///
-    /// A slide that began on the heading marks from the first paragraph — the reader
-    /// asked for a passage, and the part of it that can be stored is better than nothing.
-    /// A slide that never left the heading marks nothing.
     func wordSelection(from: Int, to: Int) -> NSRange? {
-        guard let first = paragraphRanges.first else { return nil }
-        let lower = max(min(from, to), first.location)
+        guard !paragraphRanges.isEmpty else { return nil }
+        let lower = max(min(from, to), 0)
         let upper = max(from, to)
-        guard upper >= first.location else { return nil }
         let head = word(at: lower)?.location ?? lower
         let tail = word(at: upper).map(NSMaxRange) ?? upper
         guard tail > head else { return nil }
@@ -728,10 +728,8 @@ extension ChapterText {
     /// selection it had, so a grip dragged onto the other one leaves the last real
     /// passage on screen rather than a selection of nothing.
     func caretSelection(fixed: Int, moving: Int) -> NSRange? {
-        guard let first = paragraphRanges.first, let last = paragraphRanges.last else {
-            return nil
-        }
-        let clamp = { min(max($0, first.location), NSMaxRange(last)) }
+        guard let last = paragraphRanges.last else { return nil }
+        let clamp = { min(max($0, 0), NSMaxRange(last)) }
         let a = clamp(fixed)
         let b = clamp(moving)
         guard a != b else { return nil }
@@ -739,6 +737,32 @@ extension ChapterText {
         let blank = characters.substring(with: range)
             .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return blank ? nil : range
+    }
+
+    /// The title, and an article's date line under it: everything before the separator
+    /// in front of the first paragraph.
+    var headingRange: NSRange {
+        let end = paragraphRanges.first.map { $0.location - 1 } ?? characters.length
+        return NSRange(location: 0, length: max(0, end))
+    }
+
+    /// The part of a selection a `TextAnchor` can name, which is what a highlight stores.
+    /// Nil for a selection that lies wholly in the heading.
+    func storableRange(_ range: NSRange) -> NSRange? {
+        guard let first = paragraphRanges.first else { return nil }
+        let start = max(range.location, first.location)
+        let end = NSMaxRange(range)
+        guard end > start else { return nil }
+        let clipped = NSRange(location: start, length: end - start)
+        let blank = characters.substring(with: clipped)
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return blank ? nil : clipped
+    }
+
+    /// Exactly the characters in a composed range — what copying a selection takes.
+    func string(in range: NSRange) -> String? {
+        guard range.length > 0, NSMaxRange(range) <= characters.length else { return nil }
+        return characters.substring(with: range)
     }
 
     /// Exactly the characters a stored mark covers, separators included — what copying

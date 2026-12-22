@@ -342,6 +342,9 @@ abstract class LibraryDao {
     @Query("UPDATE chapter SET title = :title WHERE id = :id")
     abstract suspend fun updateChapterTitle(id: String, title: String)
 
+    @Query("SELECT title FROM chapter WHERE id = :id")
+    abstract suspend fun chapterTitle(id: String): String?
+
     @Query("SELECT paragraphs FROM chapter_text WHERE chapterId = :chapterId")
     abstract suspend fun cachedParagraphs(chapterId: String): String?
 

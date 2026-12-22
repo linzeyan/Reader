@@ -1802,6 +1802,54 @@
         }
       }
     },
+    "chapter.open" : {
+      "comment" : "Menu item under a catalog row's long-press preview: opens the chapter in the reader.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "阅读"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "閱讀"
+          }
+        }
+      }
+    },
+    "chapter.preview.empty" : {
+      "comment" : "Shown in a chapter's long-press preview when the chapter has no text.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This chapter has no text."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这一章没有内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這一章沒有內容。"
+          }
+        }
+      }
+    },
     "comic.image.error.http %lld %lld" : {
       "comment" : "A comic page's image could not be downloaded; the page is recorded as missing.",
       "extractionState" : "manual",

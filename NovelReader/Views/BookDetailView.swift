@@ -330,14 +330,12 @@ struct BookDetailView: View {
         }
     }
 
-    /// One row of the catalog, with the gesture the medium has a use for.
+    /// One row of the catalog.
     ///
-    /// The swipe is a subscription's only, and on the leading edge: the trailing one is
-    /// where the system puts destructive actions and where every other list in this app
-    /// puts delete, so a mark that is trivially undoable does not belong there. A novel's
-    /// chapters have nothing to toggle — "read" is not a fact a novel chapter carries, see
-    /// `Chapter.readAt` — so they get no swipe rather than an inert one.
-    @ViewBuilder
+    /// The swipe is on the leading edge: the trailing one is where the system puts
+    /// destructive actions and where every other list in this app puts delete. Only a
+    /// subscription has a read toggle — "read" is not a fact a novel chapter carries, see
+    /// `Chapter.readAt`.
     private func catalogRow(_ chapter: Chapter, isMarked: Bool) -> some View {
         // `book`, the value this screen was pushed with, and not `current`: nothing the
         // row reads off it — identity, kind, name — can change on this screen, and the
@@ -360,42 +358,32 @@ struct BookDetailView: View {
         }
         // The whole row, not only the text and the chevron.
         .contentShape(Rectangle())
-        .onTapGesture {
-            openReading?(ReadingTarget(book: book, position: .chapterStart(chapter.siteChapterId)))
-        }
+        .onTapGesture { open(chapter) }
         // What the button used to say about the row, for VoiceOver.
         .accessibilityAddTraits(.isButton)
-        if book.kind == .feed {
-            row.swipeActions(edge: .leading) {
-                Button {
-                    toggleRead(chapter)
-                } label: {
-                    Label(
-                        chapter.isUnread ? "chapter.markRead" : "chapter.markUnread",
-                        systemImage: chapter.isUnread ? "envelope.open" : "envelope.badge"
-                    )
-                }
-                .tint(chapter.isUnread ? .blue : .gray)
-                .accessibilityIdentifier("chapter.toggleRead")
-                // Second, so a full swipe still runs the read toggle: the system fires the
-                // *first* button of an edge, and marking read is the gesture somebody
-                // repeats down a list while copying a link is one they aim at.
-                //
-                // Only where the publisher gave the article an address of its own — see
-                // `Chapter.webURL`. A button that copied nothing would be worse than none.
-                if let link = chapter.webURL {
+        return row
+            .swipeActions(edge: .leading) {
+                if book.kind == .feed {
                     Button {
-                        UIPasteboard.general.url = link
+                        toggleRead(chapter)
                     } label: {
-                        Label("chapter.copyLink", systemImage: "link")
+                        Label(
+                            chapter.isUnread ? "chapter.markRead" : "chapter.markUnread",
+                            systemImage: chapter.isUnread ? "envelope.open" : "envelope.badge"
+                        )
                     }
-                    .tint(.indigo)
-                    .accessibilityIdentifier("chapter.copyLink")
+                    .tint(chapter.isUnread ? .blue : .gray)
+                    .accessibilityIdentifier("chapter.toggleRead")
                 }
+                // Second for a feed, so a full swipe still runs the read toggle: the system
+                // fires the *first* button of an edge.
+                if let link = chapter.webURL { CopyChapterLinkButton(link: link) }
             }
-        } else {
-            row
-        }
+            .chapterMenu(book: book, chapter: chapter) { open(chapter) }
+    }
+
+    private func open(_ chapter: Chapter) {
+        openReading?(ReadingTarget(book: book, position: .chapterStart(chapter.siteChapterId)))
     }
 
     /// Flips one article between read and unread.

@@ -434,8 +434,10 @@ struct PaginatedChapterView: View {
         } else if let selection, !isDragging {
             MarkActionBar(
                 title: "reader.highlight.add", icon: "highlighter",
-                text: paginator?.text.selection(for: selection)?.text,
-                confirm: { commit(selection) },
+                text: paginator?.text.string(in: selection),
+                confirm: paginator?.text.storableRange(selection).map { stored in
+                    { commit(stored) }
+                },
                 cancel: clearSelection
             )
         }

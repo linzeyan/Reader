@@ -802,11 +802,14 @@ struct ReaderView: View {
             switch choice {
             case .mark(let mark):
                 MarkActionBar(
-                    title: "reader.highlight.add", icon: "highlighter", text: mark.selection.text
+                    title: "reader.highlight.add", icon: "highlighter", text: mark.text,
+                    confirm: mark.selection.map { selection in
+                        {
+                            model.addHighlight(siteChapterId: mark.siteChapterId, selection: selection)
+                            markChoice = nil
+                        }
+                    }
                 ) {
-                    model.addHighlight(siteChapterId: mark.siteChapterId, selection: mark.selection)
-                    markChoice = nil
-                } cancel: {
                     markChoice = nil
                 }
             case .remove(let highlight, let text):
@@ -971,6 +974,13 @@ struct ReaderView: View {
                     }
                 }
                 .tint(.primary)
+                .swipeActions(edge: .leading) {
+                    if let link = chapter.webURL { CopyChapterLinkButton(link: link) }
+                }
+                .chapterMenu(book: book, chapter: chapter) {
+                    showCatalog = false
+                    Task { await model?.jump(toChapterAt: chapter.index) }
+                }
             }
             // Opens where the reader is, not at chapter one. A catalog of thirteen
             // hundred chapters that always starts at the top is a scroll the reader
@@ -1459,16 +1469,20 @@ struct MarkActionBar: View {
     /// The passage in words, for copying. Nil hides the button rather than offering to
     /// copy nothing — a stored mark whose text came back shorter than it was.
     let text: String?
-    let confirm: () -> Void
+    /// Nil hides the button: a passage wholly in the chapter heading can be copied but
+    /// has no anchor to store a mark at.
+    let confirm: (() -> Void)?
     let cancel: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
-            Button(action: confirm) {
-                Label(title, systemImage: icon).font(.footnote.weight(.medium))
+            if let confirm {
+                Button(action: confirm) {
+                    Label(title, systemImage: icon).font(.footnote.weight(.medium))
+                }
+                .accessibilityIdentifier("reader.highlight.action")
+                Divider().frame(height: 18)
             }
-            .accessibilityIdentifier("reader.highlight.action")
-            Divider().frame(height: 18)
             if let text {
                 // Copying is the end of the question, the same as marking: the passage has
                 // gone where the reader wanted it, and a bar left up would be asking again.
@@ -2349,12 +2363,24 @@ final class ReaderModel {
         let (paragraphs, source) = try await paragraphs(for: chapter)
         return (
             LoadedChapter(
-                chapter: chapter,
+                chapter: renamedAfterFetch(chapter),
                 blocks: paragraphs.map(ArticleBlock.paragraph),
                 titleLink: articleLink(of: chapter)
             ),
             source
         )
+    }
+
+    private func renamedAfterFetch(_ chapter: Chapter) -> Chapter {
+        guard let title = try? env.repo.chapterTitle(chapterId: chapter.id),
+              title != chapter.title
+        else { return chapter }
+        var renamed = chapter
+        renamed.title = title
+        if chapters.indices.contains(chapter.index), chapters[chapter.index].id == chapter.id {
+            chapters[chapter.index].title = title
+        }
+        return renamed
     }
 
     /// The page an article came from, where there is one worth opening.

@@ -34,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -147,8 +148,7 @@ fun BookScreen(bookId: String) {
     LaunchedEffect(b.id) { if (b.catalogIsStale && (rule != null || feed)) refresh(b) }
     val downloaded = chapters?.count { it.downloadedAt != null } ?: 0
     val unread = if (feed) chapters?.count { it.readAt == null } ?: 0 else 0
-    var copying by remember { mutableStateOf<Chapter?>(null) }
-    val clipboard = LocalClipboardManager.current
+    var previewing by remember { mutableStateOf<Chapter?>(null) }
     // Kept while the reader is on top, as the iOS screen underneath keeps it: back from a result, the
     // list is still the one that was searched.
     var query by rememberSaveable { mutableStateOf("") }
@@ -328,8 +328,7 @@ fun BookScreen(bookId: String) {
                             Cell(
                                 edge,
                                 onClick = { nav.push(Route.Reader(b.id, chapter.siteChapterId)) },
-                                // Only where the publisher gave it an address: a menu that copied nothing is worse than none.
-                                onLongClick = if (FeedService.isWeb(chapter.url)) ({ copying = chapter }) else null,
+                                onLongClick = { previewing = chapter },
                                 // No confirmation: it is undone the same way, a row at a time.
                                 leadingSwipe = SwipeAction(
                                     if (isUnread) "標為已讀" else "標為未讀",
@@ -342,7 +341,12 @@ fun BookScreen(bookId: String) {
                                 ArticleTitle(chapter, Modifier.weight(1f))
                             }
                         } else {
-                            Cell(edge, onClick = { nav.push(Route.Reader(b.id, chapter.siteChapterId)) }) {
+                            Cell(
+                                edge,
+                                onClick = { nav.push(Route.Reader(b.id, chapter.siteChapterId)) },
+                                onLongClick = if (b.kind != SiteRule.Kind.COMIC) ({ previewing = chapter }) else null,
+                                leadingSwipe = copyLinkSwipe(chapter),
+                            ) {
                                 ChapterTitle(chapter, chapter.isMarked(b.kind, lastReadIndex), Modifier.weight(1f))
                             }
                         }
@@ -370,11 +374,11 @@ fun BookScreen(bookId: String) {
             }
         }
     }
-    copying?.let { chapter ->
-        ActionSheet(chapter.title, "拷貝連結", destructive = false, onAction = {
-            clipboard.setText(AnnotatedString(chapter.url))
-            copying = null
-        }, onDismiss = { copying = null })
+    previewing?.let { chapter ->
+        ChapterPreviewDialog(b, chapter, onOpen = {
+            previewing = null
+            nav.push(Route.Reader(b.id, chapter.siteChapterId))
+        }, onDismiss = { previewing = null })
     }
     partial?.let { format ->
         ActionSheet(
@@ -382,6 +386,15 @@ fun BookScreen(bookId: String) {
             onAction = { startExport(b, format) }, onDismiss = { partial = null },
         )
     }
+}
+
+/** Only where the chapter has a page of its own: a swipe that copied nothing is worse than none. */
+@Composable
+fun copyLinkSwipe(chapter: Chapter): SwipeAction? {
+    if (!FeedService.isWeb(chapter.url)) return null
+    val clipboard = LocalClipboardManager.current
+    val indigo = if (LocalPalette.current.dark) Color(0xFF5E5CE6) else Color(0xFF5856D6)
+    return SwipeAction("拷貝連結", Symbols.Link, indigo) { clipboard.setText(AnnotatedString(chapter.url)) }
 }
 
 @Composable
