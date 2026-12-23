@@ -1802,26 +1802,26 @@
         }
       }
     },
-    "chapter.open" : {
-      "comment" : "Menu item under a catalog row's long-press preview: opens the chapter in the reader.",
+    "chapter.preview" : {
+      "comment" : "VoiceOver action on a catalog row: shows the chapter's text in a sheet without opening the reader.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Read"
+            "value" : "Preview"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "阅读"
+            "value" : "预览"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "閱讀"
+            "value" : "預覽"
           }
         }
       }

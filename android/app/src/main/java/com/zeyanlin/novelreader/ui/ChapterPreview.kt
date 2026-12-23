@@ -1,7 +1,6 @@
 package com.zeyanlin.novelreader.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -24,9 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,15 +33,13 @@ import com.zeyanlin.novelreader.data.Book
 import com.zeyanlin.novelreader.data.Chapter
 import com.zeyanlin.novelreader.describe
 import com.zeyanlin.novelreader.services.ChineseText
-import com.zeyanlin.novelreader.services.FeedService
 import kotlinx.coroutines.CancellationException
 
 /** A long press on a catalog row: the chapter's text, read without moving the reading position. */
 @Composable
-fun ChapterPreviewDialog(book: Book, chapter: Chapter, onOpen: () -> Unit, onDismiss: () -> Unit) {
+fun ChapterPreviewDialog(book: Book, chapter: Chapter, onDismiss: () -> Unit) {
     val app = app()
     val p = LocalPalette.current
-    val clipboard = LocalClipboardManager.current
     val script = app.reader.chineseScript
     var text by remember(chapter.id) { mutableStateOf<String?>(null) }
     var failure by remember(chapter.id) { mutableStateOf<String?>(null) }
@@ -83,16 +78,6 @@ fun ChapterPreviewDialog(book: Book, chapter: Chapter, onOpen: () -> Unit, onDis
                         modifier = Modifier.fillMaxWidth().align(Alignment.Center),
                     )
                     else -> Spinner(Modifier.align(Alignment.Center))
-                }
-            }
-            Spacer(Modifier.height(18.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                AlertButton("閱讀", Modifier.fillMaxWidth(), bold = true, onClick = onOpen)
-                if (FeedService.isWeb(chapter.url)) {
-                    AlertButton("拷貝連結", Modifier.fillMaxWidth(), bold = false) {
-                        clipboard.setText(AnnotatedString(chapter.url))
-                        onDismiss()
-                    }
                 }
             }
         }

@@ -24,13 +24,11 @@ struct ChapterDownloadView: View {
     /// job, and taps that quietly select everything in between would take it away. A
     /// long press is the reader saying "through to here"; a tap keeps meaning one row.
     @State private var rangeAnchor: RangeAnchor?
+    @State private var tickDrag = TickDrag()
 
     /// The chapter a range starts from, and whether that tap ticked it or unticked it.
     ///
-    /// Both ways because clearing an arc is as much this screen's job as picking one,
-    /// and the system's drag across the ticks gives up once the list starts scrolling
-    /// under it — about a screenful in, measured on the bare `List` as much as on this
-    /// one. A long press reaches any distance.
+    /// Both ways because clearing an arc is as much this screen's job as picking one.
     private struct RangeAnchor: Equatable {
         let id: String
         let ticks: Bool
@@ -38,7 +36,9 @@ struct ChapterDownloadView: View {
 
     private var rule: SiteRule? { env.sites.rule(id: book.siteId) }
 
-    private var filtered: [Chapter] {
+    private var filtered: [Chapter] { Self.matching(query, in: chapters) }
+
+    private static func matching(_ query: String, in chapters: [Chapter]) -> [Chapter] {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return chapters }
         return chapters.filter { $0.title.localizedStandardContains(trimmed) }
@@ -63,6 +63,19 @@ struct ChapterDownloadView: View {
                 // rows past two section headers.
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("downloads.summary")
+                .background {
+                    EnclosingScrollView {
+                        [tickDrag, chapters = $chapters, query = $query, selection = $selection, anchor = $rangeAnchor]
+                        scrollView in
+                        guard let list = scrollView as? UICollectionView else { return }
+                        tickDrag.attach(
+                            to: list,
+                            rows: { Self.matching(query.wrappedValue, in: chapters.wrappedValue).map(\.id) },
+                            selection: selection,
+                            ended: { anchor.wrappedValue = RangeAnchor(id: $0, ticks: $1) }
+                        )
+                    }
+                }
             }
 
             Section {

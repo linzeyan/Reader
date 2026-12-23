@@ -1482,10 +1482,7 @@ fun CatalogSheet(
     }
     val shown = previewing
     if (book != null && shown != null) {
-        ChapterPreviewDialog(book, shown, onOpen = {
-            previewing = null
-            onPick(shown)
-        }, onDismiss = { previewing = null })
+        ChapterPreviewDialog(book, shown, onDismiss = { previewing = null })
     }
 }
 

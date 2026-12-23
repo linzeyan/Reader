@@ -375,10 +375,7 @@ fun BookScreen(bookId: String) {
         }
     }
     previewing?.let { chapter ->
-        ChapterPreviewDialog(b, chapter, onOpen = {
-            previewing = null
-            nav.push(Route.Reader(b.id, chapter.siteChapterId))
-        }, onDismiss = { previewing = null })
+        ChapterPreviewDialog(b, chapter, onDismiss = { previewing = null })
     }
     partial?.let { format ->
         ActionSheet(

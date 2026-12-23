@@ -23,6 +23,7 @@ struct ReaderView: View {
     @State private var model: ReaderModel?
     @State private var showControls = false
     @State private var showCatalog = false
+    @State private var previewing: Chapter?
     @State private var showSettings = false
     @State private var settings = ReaderSettings.shared
     /// Only read so that the theme that follows the system can answer which way it is
@@ -953,35 +954,34 @@ struct ReaderView: View {
             // chapter list quadratic (see `BookDetailView`).
             let lastReadIndex = book.lastReadIndex(in: model?.chapters ?? [])
             List(catalogChapters) { chapter in
-                Button {
-                    showCatalog = false
-                    Task { await model?.jump(toChapterAt: chapter.index) }
-                } label: {
-                    HStack {
-                        // Against the position the book was opened with, deliberately —
-                        // see `Chapter.isNew`, which explains why chapters read in this
-                        // session keep their marker until the reader leaves.
-                        ChapterRow(
-                            chapter: chapter,
-                            isMarked: chapter.isMarked(
-                                for: book.kind, lastReadIndex: lastReadIndex
-                            ),
-                            kind: book.kind
-                        )
-                        if chapter.index == model?.currentChapterIndex {
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tint)
-                        }
+                HStack {
+                    // Against the position the book was opened with, deliberately —
+                    // see `Chapter.isNew`, which explains why chapters read in this
+                    // session keep their marker until the reader leaves.
+                    ChapterRow(
+                        chapter: chapter,
+                        isMarked: chapter.isMarked(
+                            for: book.kind, lastReadIndex: lastReadIndex
+                        ),
+                        kind: book.kind
+                    )
+                    if chapter.index == model?.currentChapterIndex {
+                        Image(systemName: "chevron.right").font(.caption)
                     }
                 }
-                .tint(.primary)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    showCatalog = false
+                    Task { await model?.jump(toChapterAt: chapter.index) }
+                }
+                .accessibilityElement(children: .combine)
+                .previewsChapter(chapter, of: book, in: $previewing)
+                .accessibilityAddTraits(.isButton)
                 .swipeActions(edge: .leading) {
                     if let link = chapter.webURL { CopyChapterLinkButton(link: link) }
                 }
-                .chapterMenu(book: book, chapter: chapter) {
-                    showCatalog = false
-                    Task { await model?.jump(toChapterAt: chapter.index) }
-                }
             }
+            .sheet(item: $previewing) { ChapterPreview(book: book, chapter: $0) }
             // Opens where the reader is, not at chapter one. A catalog of thirteen
             // hundred chapters that always starts at the top is a scroll the reader
             // has to make every single time to find out where they already are.

@@ -32,6 +32,7 @@ struct BookDetailView: View {
     @State private var pendingExport: BookExporter.Export?
     /// The same, for a comic — a different type because it can be several files.
     @State private var pendingComicExport: ComicExporter.Export?
+    @State private var previewing: Chapter?
 
     /// What was asked for. The two novel formats and the comic archive share one
     /// path because everything around them is the same — the partial warning, the
@@ -195,6 +196,7 @@ struct BookDetailView: View {
             }
             pendingComicExport = nil
         }
+        .sheet(item: $previewing) { ChapterPreview(book: book, chapter: $0) }
         .overlay(alignment: .top) { exportBanner }
         .animation(.snappy, value: exportProgress == nil)
         .task { await loadChapters() }
@@ -359,6 +361,7 @@ struct BookDetailView: View {
         // The whole row, not only the text and the chevron.
         .contentShape(Rectangle())
         .onTapGesture { open(chapter) }
+        .previewsChapter(chapter, of: book, in: $previewing)
         // What the button used to say about the row, for VoiceOver.
         .accessibilityAddTraits(.isButton)
         return row
@@ -379,7 +382,6 @@ struct BookDetailView: View {
                 // fires the *first* button of an edge.
                 if let link = chapter.webURL { CopyChapterLinkButton(link: link) }
             }
-            .chapterMenu(book: book, chapter: chapter) { open(chapter) }
     }
 
     private func open(_ chapter: Chapter) {

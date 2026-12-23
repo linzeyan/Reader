@@ -1154,7 +1154,7 @@ private struct ShelfEdgeSwipe: UIViewRepresentable {
 
 /// Hands over the scroll view a view is drawn inside — here, the one under a `List`, which
 /// SwiftUI does not expose.
-private struct EnclosingScrollView: UIViewRepresentable {
+struct EnclosingScrollView: UIViewRepresentable {
     let found: (UIScrollView) -> Void
 
     func makeUIView(context: Context) -> Probe { Probe(found: found) }

@@ -12,7 +12,7 @@ final class ChapterCatalogActionsTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
         app = XCUIApplication()
-        // English for the edit menu's Paste and the context menu's labels.
+        // English for the edit menu's Paste.
         app.launchArguments = [
             "-NovelReaderDemoSeed", "-library.home", "library", "-reader.mode", "scroll",
             "-AppleLanguages", "(en)",
@@ -49,7 +49,7 @@ final class ChapterCatalogActionsTests: XCTestCase {
     }
 
     private func dismissPreview(showing text: XCUIElement) {
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5)).tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
         XCTAssertTrue(text.waitForNonExistence(timeout: 5), "the preview should close")
     }
 
@@ -90,13 +90,55 @@ final class ChapterCatalogActionsTests: XCTestCase {
             NSPredicate(format: "label CONTAINS %@", "渡口的燈亮到很晚")
         ).firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 5), "the preview should show the chapter's text")
-        XCTAssertTrue(app.buttons["Read"].exists, "the preview's menu should offer to open the chapter")
-        XCTAssertTrue(app.buttons["Copy Link"].exists)
 
-        // Dismissed by a tap outside it, the way a context menu is put away.
         dismissPreview(showing: text)
         XCTAssertTrue(lastRead.waitForExistence(timeout: 5))
         XCTAssertEqual(lastRead.label, before, "previewing must not move the reading position")
+    }
+
+    /// fb20261223b: 「預覽內容要可以滑動看下面的內容直到整章都可以看完 預覽內容時不要顯示
+    /// 閱讀以及複製連結的按鈕」. The preview was a fixed card over a menu: it showed the first
+    /// screenful and could not be scrolled, so deciding whether a chapter was the right one
+    /// meant opening it and losing the place being read.
+    func test_regression_fb20261223b_thePreviewScrollsToTheEndOfTheChapterWithNoButtons() {
+        app.terminate()
+        app.launchArguments += ["-NovelReaderDemoStress", "-reader.stressRepeats", "3"]
+        app.launch()
+        let book = app.descendants(matching: .any).matching(identifier: "library.book")
+            .containing(.staticText, identifier: "長夜行").firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 30), "the stress book should be on the shelf")
+        book.tap()
+        let first = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "第3章")).firstMatch
+        XCTAssertTrue(
+            app.descendants(matching: .any).matching(identifier: "book.lastRead").firstMatch
+                .waitForExistence(timeout: 20)
+        )
+        app.reveal(first)
+        first.press(forDuration: 1.0)
+
+        let preview = app.scrollViews["chapter.preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), "a long press should bring up the preview")
+        XCTAssertTrue(preview.staticTexts.element(boundBy: 1).waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Read"].exists, "the preview should not offer to open the chapter")
+        XCTAssertFalse(app.buttons["Copy Link"].exists, "the preview should not offer to copy the link")
+
+        func lowest() -> (label: String, y: CGFloat) {
+            let texts = preview.staticTexts.allElementsBoundByIndex.map { ($0.label, $0.frame.maxY) }
+            return texts.max { $0.1 < $1.1 } ?? ("", 0)
+        }
+        var end = lowest()
+        for _ in 0..<40 {
+            preview.swipeUp(velocity: .fast)
+            let now = lowest()
+            if now == end { break }
+            end = now
+        }
+        XCTAssertTrue(
+            end.label.hasPrefix("兩個人的影子被燈拉得很長"),
+            "scrolled as far as it goes, the last thing shown should be the chapter's last paragraph: \(end.label)"
+        )
+        XCTAssertLessThanOrEqual(end.y, app.windows.firstMatch.frame.maxY, "and all of it on screen")
     }
 
     func testALongPressInTheReadersCatalogLeavesThePositionAlone() {
@@ -139,13 +181,34 @@ final class ChapterCatalogActionsTests: XCTestCase {
         )
     }
 
+    func testATapInTheReadersCatalogGoesToThatChapter() {
+        openBook()
+        lastRead.tap()
+        XCTAssertTrue(app.otherElements["reader.text"].waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 2)
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let catalog = app.descendants(matching: .any).matching(identifier: "reader.catalog").firstMatch
+        XCTAssertTrue(catalog.waitForExistence(timeout: 5), "the control bar should be up")
+        catalog.tap()
+
+        let other = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "第6章　落雪之前")).firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 5))
+        other.tap()
+        XCTAssertTrue(app.buttons["Done"].firstMatch.waitForNonExistence(timeout: 5), "a tap closes the catalog")
+        let back = app.descendants(matching: .any).matching(identifier: "reader.back").firstMatch
+        if !back.isHittable {
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(lastRead.waitForExistence(timeout: 10))
+        XCTAssertTrue(lastRead.label.contains("第6章"), "and the reader goes to that chapter: \(lastRead.label)")
+    }
+
     func testTheChapterHeadingCanBeCopiedButNotMarked() {
         openBook()
-        let chapter = chapterRow()
-        chapter.press(forDuration: 1.0)
-        let read = app.buttons["Read"]
-        XCTAssertTrue(read.waitForExistence(timeout: 5))
-        read.tap()
+        chapterRow().tap()
 
         let reader = app.otherElements["reader.text"]
         XCTAssertTrue(reader.waitForExistence(timeout: 20))
