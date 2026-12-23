@@ -21,9 +21,9 @@
 	<!-- Must equal the app's (NovelReader/Info.plist), bumped with it at every release.
 	     SharedInboxTests fails while they differ. -->
 	<key>CFBundleShortVersionString</key>
-	<string>1.12.0</string>
+	<string>1.12.1</string>
 	<key>CFBundleVersion</key>
-	<string>28</string>
+	<string>29</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>
