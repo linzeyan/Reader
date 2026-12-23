@@ -433,6 +433,7 @@ struct StorageView: View {
     @State private var siteSizes: [String: Int64] = [:]
     @State private var bookSizes: [String: Int64] = [:]
     @State private var total: Int64 = 0
+    @State private var deletions = 0
     @State private var confirmingEverything = false
     /// Set when the delete about to happen cannot be undone by downloading again —
     /// an imported book, or the whole imported shelf.
@@ -492,8 +493,7 @@ struct StorageView: View {
             titleVisibility: .visible
         ) {
             Button("storage.deleteAll", role: .destructive) {
-                try? env.downloads.delete(.everything)
-                measure()
+                apply(.everything)
             }
             Button("common.cancel", role: .cancel) {}
         }
@@ -511,7 +511,7 @@ struct StorageView: View {
             }
             Button("common.cancel", role: .cancel) { confirmingLocalScope = nil }
         }
-        .task { measure() }
+        .task(id: deletions) { await measure() }
     }
 
     /// Only the books that have something downloaded, the same rule `CacheView` reads by.
@@ -541,24 +541,30 @@ struct StorageView: View {
 
     private func apply(_ scope: DownloadStore.Scope) {
         try? env.downloads.delete(scope)
-        measure()
+        env.reclaimDeletedDownloads()
+        if case let .book(book) = scope { bookSizes[book.id] = 0 }
+        deletions += 1
     }
 
     /// Sizes come from walking the files rather than from a stored total: the
-    /// number has to stay honest after a crash mid-delete, and a few hundred
-    /// stat() calls on a screen the user visits occasionally is nothing.
-    private func measure() {
-        total = env.downloads.size(of: .everything)
-        var sites: [String: Int64] = [:]
-        var books: [String: Int64] = [:]
-        for group in env.booksBySite {
-            sites[group.siteId] = env.downloads.size(of: .site(siteId: group.siteId))
-            for book in group.books {
-                books[book.id] = env.downloads.size(of: .book(book))
+    /// number has to stay honest after a crash mid-delete. Off the main actor: a library
+    /// of downloaded comics is tens of thousands of files.
+    private func measure() async {
+        let downloads = env.downloads
+        let groups = env.booksBySite
+        let sizes = await Task.detached {
+            var sites: [String: Int64] = [:]
+            var books: [String: Int64] = [:]
+            for group in groups {
+                sites[group.siteId] = downloads.size(of: .site(siteId: group.siteId))
+                for book in group.books { books[book.id] = downloads.size(of: .book(book)) }
             }
-        }
-        siteSizes = sites
-        bookSizes = books
+            return (total: downloads.size(of: .everything), sites: sites, books: books)
+        }.value
+        guard !Task.isCancelled else { return }
+        total = sizes.total
+        siteSizes = sizes.sites
+        bookSizes = sizes.books
     }
 
     private static func format(_ bytes: Int64) -> String {

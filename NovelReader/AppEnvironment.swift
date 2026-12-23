@@ -782,6 +782,17 @@ final class AppEnvironment {
     ///   a pull on the shelf, which is a reader saying "now" — and a pull that answered
     ///   "you already have it" by doing nothing would just be pulled again.
     func refreshFeeds(force: Bool = false) async {
+        // The launch and the app becoming active both ask, a moment apart.
+        if !force, let feedSweep { return await feedSweep.value }
+        let sweep = Task { await sweepFeeds(force: force) }
+        feedSweep = sweep
+        await withTaskCancellationHandler { await sweep.value } onCancel: { sweep.cancel() }
+        if feedSweep == sweep { feedSweep = nil }
+    }
+
+    @ObservationIgnored private var feedSweep: Task<Void, Never>?
+
+    private func sweepFeeds(force: Bool) async {
         let due = books.filter { $0.kind == .feed && (force || $0.isCatalogStale) }
         guard !due.isEmpty else { return }
         defer { reloadLibrary() }
@@ -822,16 +833,22 @@ final class AppEnvironment {
     /// Silent, and deliberately not reported. Nothing here is a failure the reader could
     /// act on, and a banner saying "deleted 30 articles" every launch would be the app
     /// congratulating itself for tidying up.
-    func purgeExpiredArticles() {
+    func purgeExpiredArticles() async {
         let policy = retentionSettings.policy
         guard policy.keepCount > 0 else { return }
         var purged = 0
         for book in books where book.kind == .feed {
-            purged += (try? feeds.purge(book, policy: policy)) ?? 0
+            purged += (try? await feeds.purge(book, policy: policy)) ?? 0
         }
         // Only when something went. The shelf's counts are read from the database, and a
         // reload that changes nothing still re-runs four queries over the whole library.
         if purged > 0 { reloadLibrary() }
+    }
+
+    /// Hands back the space of what was just deleted — see `DownloadStore.reclaimDeleted`.
+    func reclaimDeletedDownloads() {
+        let downloads = self.downloads
+        Task.detached(priority: .utility) { try? downloads.reclaimDeleted() }
     }
 
     /// Reads the chapters already on this device into the search index.
@@ -1003,6 +1020,9 @@ final class AppEnvironment {
         let task = Task { [weak self] in
             await Task.detached(priority: .userInitiated) {
                 try? downloads.delete(.book(book))
+                // Before the rows go: their cascade would take the whole book's text out
+                // of the index in one transaction, with every screen waiting behind it.
+                try? downloads.reclaimDeleted()
                 try? repo.removeBookmark(bookId: book.id)
             }.value
             self?.forgetRemoved(book, publish: publish)
@@ -1203,7 +1223,7 @@ final class AppEnvironment {
         // switching away to copy an address and straight back costs nothing.
         Task {
             await refreshFeeds()
-            purgeExpiredArticles()
+            await purgeExpiredArticles()
         }
         guard resumeWhenActive else { return }
         resumeWhenActive = false

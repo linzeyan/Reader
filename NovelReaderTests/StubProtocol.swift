@@ -26,6 +26,7 @@ final class StubProtocol: URLProtocol {
     /// Where the request "ended up", for the redirect case.
     nonisolated(unsafe) static var landedURL: URL?
     nonisolated(unsafe) static var lastRequest: URLRequest?
+    nonisolated(unsafe) static var requests = 0
 
     static func session() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
@@ -38,6 +39,7 @@ final class StubProtocol: URLProtocol {
         answersByURL = [:]
         landedURL = nil
         lastRequest = nil
+        requests = 0
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -46,6 +48,7 @@ final class StubProtocol: URLProtocol {
 
     override func startLoading() {
         Self.lastRequest = request
+        Self.requests += 1
         let url = Self.landedURL ?? request.url!
         let answer = Self.answersByURL[request.url?.absoluteString ?? ""] ?? Self.answer
         let (status, body, headers): (Int, Data?, [String: String]) = switch answer {

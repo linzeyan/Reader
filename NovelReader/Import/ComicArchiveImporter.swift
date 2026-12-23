@@ -223,18 +223,22 @@ struct ComicArchiveImporter {
             var skipped: Set<String> = []
             for (offset, chapter) in incoming.enumerated() {
                 try Task.checkCancellation()
-                let pages = try chapter.chapter.pages.compactMap { entry -> Data? in
-                    let data = try reader.data(of: entry)
-                    // The bytes decide. A `.jpg` that is really a text file would go
-                    // to disk as a page the reader could never draw.
-                    return ImageFormat.isImage(data) ? data : nil
+                let count = try downloads.savePages(
+                    book: book, siteChapterId: chapter.siteChapterId
+                ) { add in
+                    for entry in chapter.chapter.pages {
+                        try Task.checkCancellation()
+                        try autoreleasepool {
+                            let data = try reader.data(of: entry)
+                            // The bytes decide. A `.jpg` that is really a text file would
+                            // go to disk as a page the reader could never draw.
+                            if ImageFormat.isImage(data) { try add(data) }
+                        }
+                    }
                 }
-                if pages.isEmpty {
+                if count == 0 {
                     skipped.insert(chapter.siteChapterId)
                 } else {
-                    try downloads.save(
-                        pages: pages, book: book, siteChapterId: chapter.siteChapterId
-                    )
                     written.append(chapter.siteChapterId)
                 }
                 await progress(Double(offset + 1) / Double(incoming.count))
@@ -303,6 +307,7 @@ struct ComicArchiveImporter {
         for siteChapterId in wrote where !kept.contains(siteChapterId) {
             try? downloads.delete(.chapter(book: book, siteChapterId: siteChapterId))
         }
+        defer { try? downloads.reclaimDeleted() }
         guard keepingRow else {
             try? downloads.delete(.book(book))
             try? covers.remove(book)

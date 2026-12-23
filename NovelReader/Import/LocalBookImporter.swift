@@ -280,6 +280,7 @@ struct LocalBookImporter {
         // reporting, and a failed cleanup must not replace "cancelled" with some
         // filesystem message about the cleanup itself.
         try? downloads.delete(.book(book))
+        try? downloads.reclaimDeleted()
         // A re-import keeps the row. The reading position and any custom name
         // predate this import and belong to the user, not to it. Stripped of its
         // text the book reports `contentDeleted`, which the reader already explains

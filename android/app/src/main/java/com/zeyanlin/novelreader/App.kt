@@ -328,7 +328,7 @@ class App : Application() {
     private suspend fun download(book: Book, rule: SiteRule, chapter: Chapter, service: BookService): DownloadManager.Fetched {
         if (book.kind == SiteRule.Kind.COMIC) {
             val pages = comics.fetchAll(liveImages(rule, chapter, service), chapter.url)
-            withContext(Dispatchers.IO) { comics.write(pages, comics.downloaded(book.id, chapter.siteChapterId)) }
+            withContext(Dispatchers.IO) { comics.write(pages.asSequence(), comics.downloaded(book.id, chapter.siteChapterId)) }
             library.markDownloaded(chapter.id)
             return DownloadManager.Fetched(pages.size, pages.count { it == null })
         }

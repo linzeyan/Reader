@@ -199,21 +199,40 @@ struct ChapterFileStore {
     func writePages(
         _ pages: [Data?], siteId: String, siteBookId: String, siteChapterId: String
     ) throws {
+        try writePages(siteId: siteId, siteBookId: siteBookId, siteChapterId: siteChapterId) { add in
+            for page in pages { try add(page) }
+        }
+    }
+
+    /// The same, for pages that are read one at a time: `body` hands each one over as it
+    /// has it, and nothing here holds on to it once it is on disk.
+    ///
+    /// A chapter `body` gave no pages to is not written at all, and an older copy of it
+    /// stays where it is.
+    ///
+    /// - Returns: how many pages the chapter has.
+    @discardableResult
+    func writePages(
+        siteId: String, siteBookId: String, siteChapterId: String,
+        _ body: (_ add: (Data?) throws -> Void) throws -> Void
+    ) throws -> Int {
         let final = pageDirectory(siteId: siteId, siteBookId: siteBookId, siteChapterId: siteChapterId)
         let partial = final.appendingPathExtension("partial")
         if fileManager.fileExists(atPath: partial.path) {
             try fileManager.removeItem(at: partial)
         }
         try fileManager.createDirectory(at: partial, withIntermediateDirectories: true)
-        for (index, page) in pages.enumerated() {
-            let name = String(format: "%03d", index)
+        var count = 0
+        func add(_ page: Data?) throws {
+            let name = String(format: "%03d", count)
+            count += 1
             guard let bytes = page else {
                 try Data().write(
                     to: partial.appendingPathComponent(name)
                         .appendingPathExtension(Self.gapExtension),
                     options: .atomic
                 )
-                continue
+                return
             }
             // The extension comes from the bytes rather than from the address it was
             // fetched from: these CDNs serve `.jpg` URLs holding WebP often enough that
@@ -225,10 +244,21 @@ struct ChapterFileStore {
                 ?? partial.appendingPathComponent(name)
             try bytes.write(to: file, options: .atomic)
         }
+        do {
+            try body(add)
+        } catch {
+            try? fileManager.removeItem(at: partial)
+            throw error
+        }
+        guard count > 0 else {
+            try fileManager.removeItem(at: partial)
+            return 0
+        }
         if fileManager.fileExists(atPath: final.path) {
             try fileManager.removeItem(at: final)
         }
         try fileManager.moveItem(at: partial, to: final)
+        return count
     }
 
     /// What a page the site would not give up is called on disk: `012.missing`, empty,
@@ -339,6 +369,26 @@ struct ChapterFileStore {
         for target in targets(for: scope) where fileManager.fileExists(atPath: target.path) {
             try fileManager.removeItem(at: target)
         }
+    }
+
+    private var trash: URL { root.appendingPathExtension("deleted") }
+
+    /// Takes the files covered by `scope` out of the tree at once and leaves erasing them
+    /// to `emptyTrash`: one rename per path, however many chapters are under it.
+    func discard(_ scope: Scope) throws {
+        for target in targets(for: scope) where fileManager.fileExists(atPath: target.path) {
+            try fileManager.createDirectory(at: trash, withIntermediateDirectories: true)
+            try fileManager.moveItem(at: target, to: trash.appendingPathComponent(UUID().uuidString))
+        }
+    }
+
+    /// Erases what `discard` moved aside. The entries and not the directory, which a
+    /// `discard` running at the same moment may be about to move into.
+    func emptyTrash() {
+        let entries = (try? fileManager.contentsOfDirectory(
+            at: trash, includingPropertiesForKeys: nil
+        )) ?? []
+        for entry in entries { try? fileManager.removeItem(at: entry) }
     }
 
     /// Bytes on disk under `scope`, for the storage screen.

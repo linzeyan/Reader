@@ -41,15 +41,30 @@ class ComicPages(
      * Writes a chapter for keeps, all at once: into a side directory, then renamed in, so a
      * chapter is never half there. A page the site would not give up is written as an empty
      * marker in its place, so the numbering stays the site's and the reader can say which page
-     * is absent instead of reading a short chapter as whole.
+     * is absent instead of reading a short chapter as whole. Pages are taken from [pages] one
+     * at a time and let go once written. No pages writes nothing; answers how many there were.
      */
-    fun write(pages: List<ByteArray?>, directory: File) {
+    fun write(pages: Sequence<ByteArray?>, directory: File): Int {
         val partial = File(directory.path + ".partial")
         partial.deleteRecursively()
         if (!partial.mkdirs()) throw IOException("cannot create $partial")
-        pages.forEachIndexed { i, bytes -> File(partial, name(i) + if (bytes == null) GAP else "").writeBytes(bytes ?: ByteArray(0)) }
+        var count = 0
+        try {
+            for (bytes in pages) {
+                File(partial, name(count) + if (bytes == null) GAP else "").writeBytes(bytes ?: ByteArray(0))
+                count++
+            }
+        } catch (e: Throwable) {
+            partial.deleteRecursively()
+            throw e
+        }
+        if (count == 0) {
+            partial.deleteRecursively()
+            return 0
+        }
         directory.deleteRecursively()
         if (!partial.renameTo(directory)) throw IOException("cannot move $partial")
+        return count
     }
 
     /**

@@ -14,6 +14,7 @@ struct ChapterDownloadView: View {
 
     @Environment(AppEnvironment.self) private var env
     @State private var chapters: [Chapter] = []
+    @State private var size: Int64 = 0
     @State private var selection: Set<String> = []
     @State private var query = ""
     @State private var confirmingDelete = false
@@ -54,7 +55,7 @@ struct ChapterDownloadView: View {
         List(selection: $selection) {
             Section {
                 LabeledContent("book.downloaded \(downloadedCount) \(chapters.count)") {
-                    Text(sizeText)
+                    Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                         .foregroundStyle(.secondary)
                 }
                 // One element, so the count and the size are read together — and so a
@@ -157,10 +158,16 @@ struct ChapterDownloadView: View {
         .confirmationDialog("downloads.deleteAll.confirm", isPresented: $confirmingDelete) {
             Button("downloads.deleteAll", role: .destructive) {
                 try? env.downloads.delete(.book(book))
+                env.reclaimDeletedDownloads()
                 reload()
             }
         }
         .task { reload() }
+        .task(id: downloadedCount) {
+            let downloads = env.downloads
+            let bytes = await Task.detached { downloads.size(of: .book(book)) }.value
+            if !Task.isCancelled { size = bytes }
+        }
         // Watched from a view of its own, as the queue bar is drawn from one. Read in this
         // body, `progress` tied it to every landing chapter twice — once for the read, once
         // for the reload that followed — and each pass walks every row of the catalog:
@@ -196,9 +203,8 @@ struct ChapterDownloadView: View {
             .disabled(rule == nil || selectedPending.isEmpty)
 
             Button(role: .destructive) {
-                for chapter in selectedDownloaded {
-                    try? env.downloads.delete(.chapter(book: book, siteChapterId: chapter.siteChapterId))
-                }
+                try? env.downloads.delete(selectedDownloaded.map(\.siteChapterId), of: book)
+                env.reclaimDeletedDownloads()
                 selection = []
                 reload()
             } label: {
@@ -212,11 +218,6 @@ struct ChapterDownloadView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(.bar)
-    }
-
-    private var sizeText: String {
-        let bytes = env.downloads.size(of: .book(book))
-        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     /// Ticks everything from the anchor through `chapter`, both ends included — or

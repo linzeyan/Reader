@@ -459,14 +459,15 @@ struct LibraryRepo {
             for entry in entries {
                 let id = Chapter.makeId(bookId: bookId, siteChapterId: entry.siteChapterId)
                 if var existing = try Chapter.fetchOne(db, key: id) {
-                    existing.title =
-                        Chapter.fullerTitle(existing.title, extending: entry.title) ?? entry.title
-                    existing.url = entry.url
-                    // A date already stored wins over an absent one. It is only ever
-                    // absent because the publisher gives none, and the stored value is
-                    // then the arrival time recorded the first time this ran.
-                    existing.publishedAt = entry.publishedAt ?? existing.publishedAt
-                    try existing.update(db)
+                    try existing.updateChanges(db) {
+                        $0.title =
+                            Chapter.fullerTitle($0.title, extending: entry.title) ?? entry.title
+                        $0.url = entry.url
+                        // A date already stored wins over an absent one. It is only ever
+                        // absent because the publisher gives none, and the stored value is
+                        // then the arrival time recorded the first time this ran.
+                        $0.publishedAt = entry.publishedAt ?? $0.publishedAt
+                    }
                 } else {
                     parking -= 1
                     inserted.insert(entry.siteChapterId)
@@ -488,15 +489,18 @@ struct LibraryRepo {
             // occur here — every row this function writes gets a date — but SQLite sorts
             // them first, which would put a novel chapter that somehow reached this
             // function at the top rather than in an unreadable middle.
-            let ordered = try Chapter.fetchAll(db, sql: """
-                SELECT * FROM "chapter" WHERE "bookId" = ?
-                ORDER BY "publishedAt", "siteChapterId"
-                """, arguments: [bookId])
-            for (index, chapter) in ordered.enumerated() {
-                var renumbered = chapter
-                renumbered.index = index
-                try renumbered.update(db)
-            }
+            try db.execute(
+                sql: """
+                    UPDATE "chapter" SET "index" = "ordered"."position" FROM (
+                        SELECT "id", ROW_NUMBER() OVER (
+                            ORDER BY "publishedAt", "siteChapterId"
+                        ) - 1 AS "position"
+                        FROM "chapter" WHERE "bookId" = ?
+                    ) AS "ordered"
+                    WHERE "chapter"."id" = "ordered"."id"
+                    """,
+                arguments: [bookId]
+            )
 
             if var book = stored {
                 book.catalogUpdatedAt = now

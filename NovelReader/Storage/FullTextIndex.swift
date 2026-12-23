@@ -163,39 +163,28 @@ enum FullTextIndex {
         )
     }
 
-    /// Drops the searchable text for everything a delete scope covers.
-    ///
-    /// The `IN (SELECT …)` shapes mirror `DownloadStore.clearFlags` exactly, because they
-    /// are answering the same question about the same rows and two different readings of
-    /// "this site's chapters" is how the two would drift. The index itself is not touched
-    /// here — the delete trigger does that, once, wherever the row goes from.
-    static func forget(_ scope: DownloadStore.Scope, in db: Database) throws {
-        switch scope {
-        case let .chapter(book, siteChapterId):
-            try db.execute(
-                sql: #"DELETE FROM "chapterText" WHERE "chapterId" = ?"#,
-                arguments: [Chapter.makeId(bookId: book.id, siteChapterId: siteChapterId)]
-            )
-        case let .book(book):
-            try db.execute(
-                sql: """
-                    DELETE FROM "chapterText" WHERE "chapterId" IN
-                        (SELECT "id" FROM "chapter" WHERE "bookId" = ?)
-                    """,
-                arguments: [book.id]
-            )
-        case let .site(siteId):
+    /// Rows whose chapter is no longer on this device.
+    static func orphans(in db: Database) throws -> [Int64] {
+        try Int64.fetchAll(db, sql: """
+            SELECT "chapterText"."id" FROM "chapterText"
+            JOIN "chapter" ON "chapter"."id" = "chapterText"."chapterId"
+            WHERE "chapter"."downloadedAt" IS NULL
+            """)
+    }
+
+    /// Drops those rows, except the ones downloaded again since they were listed. The
+    /// index itself is not touched here — the delete trigger does that, once, wherever the
+    /// row goes from.
+    static func forget(_ rows: some Sequence<Int64>, in db: Database) throws {
+        for row in rows {
             try db.execute(
                 sql: """
-                    DELETE FROM "chapterText" WHERE "chapterId" IN
-                        (SELECT "chapter"."id" FROM "chapter"
-                         JOIN "book" ON "book"."id" = "chapter"."bookId"
-                         WHERE "book"."siteId" = ?)
+                    DELETE FROM "chapterText" WHERE "id" = ? AND EXISTS
+                        (SELECT 1 FROM "chapter" WHERE "chapter"."id" = "chapterText"."chapterId"
+                         AND "chapter"."downloadedAt" IS NULL)
                     """,
-                arguments: [siteId]
+                arguments: [row]
             )
-        case .everything:
-            try db.execute(sql: #"DELETE FROM "chapterText""#)
         }
     }
 

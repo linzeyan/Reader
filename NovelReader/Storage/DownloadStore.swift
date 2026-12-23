@@ -80,15 +80,29 @@ struct DownloadStore {
     /// that is on disk gets the flag that says so. A `nil` page is one the site would
     /// not give up; `ChapterFileStore.writePages` keeps its place in the numbering.
     func save(pages: [Data?], book: Book, siteChapterId: String, now: Date = Date()) throws {
-        try files.writePages(
-            pages, siteId: book.siteId, siteBookId: book.siteBookId, siteChapterId: siteChapterId
+        try savePages(book: book, siteChapterId: siteChapterId, now: now) { add in
+            for page in pages { try add(page) }
+        }
+    }
+
+    /// The same, for pages read one at a time — see `ChapterFileStore.writePages`. A
+    /// chapter that turned out to have none is not flagged.
+    @discardableResult
+    func savePages(
+        book: Book, siteChapterId: String, now: Date = Date(),
+        _ body: (_ add: (Data?) throws -> Void) throws -> Void
+    ) throws -> Int {
+        let count = try files.writePages(
+            siteId: book.siteId, siteBookId: book.siteBookId, siteChapterId: siteChapterId, body
         )
+        guard count > 0 else { return 0 }
         try writer.write { db in
             let id = Chapter.makeId(bookId: book.id, siteChapterId: siteChapterId)
             guard var chapter = try Chapter.fetchOne(db, key: id) else { return }
             chapter.downloadedAt = now
             try chapter.update(db)
         }
+        return count
     }
 
     /// Fills in one page of a chapter that is already on the device, and touches nothing
@@ -134,9 +148,45 @@ struct DownloadStore {
         case everything
     }
 
+    /// Quick enough for the main actor at any scope: the flags in one statement, the files
+    /// by renaming them away. What is left behind — the bytes, and the searchable copy no
+    /// query can reach once the flag is gone — is `reclaimDeleted`'s.
     func delete(_ scope: Scope) throws {
         try clearFlags(for: scope)
-        try files.delete(fileScope(for: scope))
+        try files.discard(fileScope(for: scope))
+    }
+
+    /// Several chapters of one book, in one transaction.
+    func delete(_ siteChapterIds: [String], of book: Book) throws {
+        try writer.write { db in
+            for siteChapterId in siteChapterIds {
+                try db.execute(
+                    sql: "UPDATE chapter SET downloadedAt = NULL WHERE id = ?",
+                    arguments: [Chapter.makeId(bookId: book.id, siteChapterId: siteChapterId)]
+                )
+            }
+        }
+        for siteChapterId in siteChapterIds {
+            try files.discard(fileScope(for: .chapter(book: book, siteChapterId: siteChapterId)))
+        }
+    }
+
+    /// How many chapters' searchable text one transaction of `reclaimDeleted` drops.
+    static let reclaimBatch = 5
+
+    /// Gives back the space `delete` only took out of sight. Never on the main actor:
+    /// a millisecond a chapter on an M5 Max. In small transactions, because the database is
+    /// one queue and everything on screen waits for the one in progress.
+    ///
+    /// Safe to interrupt and to run twice; the launch runs it for a delete the app did not
+    /// live to finish.
+    func reclaimDeleted() throws {
+        files.emptyTrash()
+        let orphans = try writer.read { db in try FullTextIndex.orphans(in: db) }
+        for start in stride(from: 0, to: orphans.count, by: Self.reclaimBatch) {
+            let batch = orphans[start..<min(start + Self.reclaimBatch, orphans.count)]
+            try writer.write { db in try FullTextIndex.forget(batch, in: db) }
+        }
     }
 
     private func fileScope(for scope: Scope) -> ChapterFileStore.Scope {
@@ -152,16 +202,10 @@ struct DownloadStore {
         }
     }
 
-    /// Clears the download flags a scope covers, and takes the searchable text with them.
-    ///
-    /// One transaction, so the two can never disagree. They are the same fact — this
-    /// device no longer has this chapter — and a search that outlived the flag by even a
-    /// moment would be offering a passage the reader cannot open, which is worse than not
-    /// finding it. The searchable copy goes here rather than after the files are removed
-    /// because it is database work, and pairing it with the flag is what makes it atomic.
+    /// Clears the download flags a scope covers. That alone takes the chapters out of
+    /// search: `FullTextIndex.candidates` joins on the flag.
     private func clearFlags(for scope: Scope) throws {
         try writer.write { db in
-            try FullTextIndex.forget(scope, in: db)
             switch scope {
             case let .chapter(book, siteChapterId):
                 let id = Chapter.makeId(bookId: book.id, siteChapterId: siteChapterId)

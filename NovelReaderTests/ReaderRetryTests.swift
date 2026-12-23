@@ -73,4 +73,24 @@ final class ReaderRetryTests: XCTestCase {
         )
         XCTAssertNil(model.error)
     }
+
+    /// The renderer asks for the chapter above on every scrolled frame. One that will not
+    /// come is asked for once per gesture, not once per frame.
+    func testAChapterAboveThatWillNotLoadIsNotAskedForAgainUntilTheNextTouch() async throws {
+        try env.repo.replaceCatalog(bookId: book.id, entries: [
+            (siteChapterId: siteChapterId, title: "第1章", url: "https://alpha/1"),
+            (siteChapterId: "c2", title: "第2章", url: "https://alpha/2"),
+        ])
+        try env.downloads.save(paragraphs: ["二段"], book: book, siteChapterId: "c2")
+        let model = ReaderModel(book: book, env: env)
+        await model.start(at: .chapterStart("c2"))
+        XCTAssertTrue(model.canLoadPrevious)
+
+        await model.loadPrevious(before: 1)
+
+        XCTAssertFalse(model.canLoadPrevious)
+        XCTAssertNil(model.error, "looking back is speculative; its failure is not the reader's")
+        model.touch(down: true)
+        XCTAssertTrue(model.canLoadPrevious)
+    }
 }

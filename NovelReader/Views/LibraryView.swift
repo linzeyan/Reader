@@ -896,25 +896,37 @@ struct BookRow: View {
 /// kept, so this is also what stops the shelf's appearance depending on whether
 /// `URLCache` has evicted anything since.
 ///
-/// Resolved per view rather than through one cache of decoded images: the answer is a
-/// file URL, and SwiftUI only draws the rows that are on screen, so what is held in
-/// memory is a screenful of thumbnails rather than the whole library's.
+/// Decoded per view rather than through one cache of images: SwiftUI only draws the rows
+/// that are on screen, so what is held in memory is a screenful of thumbnails rather than
+/// the whole library's. Decoded small, because an imported comic's cover is its first page.
 struct BookCover: View {
     let book: Book
 
     @Environment(AppEnvironment.self) private var env
-    @State private var file: URL?
-    /// Which book `file` was resolved for. A row recycled onto a different book must
+    @Environment(\.displayScale) private var scale
+    @State private var image: UIImage?
+    /// Which book `image` was resolved for. A row recycled onto a different book must
     /// not draw the previous one's cover while the new one is being looked up.
     @State private var resolvedFor: String?
 
     var body: some View {
-        CoverImage(url: resolvedFor == book.id ? file : nil)
+        CoverFrame(image: resolvedFor == book.id ? image.map(Image.init(uiImage:)) : nil)
             .task(id: book.id) {
-                file = await env.covers.cover(for: book)
+                let file = await env.covers.cover(for: book)
+                let scale = scale
+                let decoded = await Task.detached(priority: .userInitiated) {
+                    file.flatMap { try? Data(contentsOf: $0) }.flatMap {
+                        ComicPageStore.decode($0, fitting: Self.largestWidth, scale: scale)
+                    }
+                }.value
+                guard !Task.isCancelled else { return }
+                image = decoded
                 resolvedFor = book.id
             }
     }
+
+    /// The width on the book screen, the largest a cover is drawn at.
+    nonisolated private static let largestWidth: CGFloat = 72
 }
 
 /// The subscription list as a file the save sheet can write.
@@ -945,11 +957,18 @@ struct CoverImage: View {
     let url: URL?
 
     var body: some View {
-        AsyncImage(url: url) { phase in
-            switch phase {
-            case .success(let image):
+        AsyncImage(url: url) { CoverFrame(image: $0.image) }
+    }
+}
+
+private struct CoverFrame: View {
+    let image: Image?
+
+    var body: some View {
+        Group {
+            if let image {
                 image.resizable().aspectRatio(contentMode: .fill)
-            default:
+            } else {
                 RoundedRectangle(cornerRadius: 4)
                     .fill(.quaternary)
                     .overlay { Image(systemName: "book.closed").foregroundStyle(.secondary) }

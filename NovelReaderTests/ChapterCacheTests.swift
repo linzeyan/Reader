@@ -107,6 +107,28 @@ final class ChapterCacheTests: XCTestCase {
         }
     }
 
+    /// The ceiling is over what is on the disk, not over what this launch has added to it.
+    /// Counted from nothing, every launch was allowed another whole ceiling's worth.
+    func testWhatAnEarlierLaunchLeftCountsTowardsTheCeiling() async throws {
+        cache.limit = 2_500
+        for chapter in 0..<2 {
+            cache.store(
+                Data(repeating: 7, count: 1_000), page: 0, of: book, siteChapterId: "c\(chapter)"
+            )
+        }
+        await cache.work?.value
+
+        let relaunched = ChapterCache(
+            files: ChapterFileStore(root: root),
+            defaults: UserDefaults(suiteName: root.lastPathComponent)!
+        )
+        relaunched.store(Data(repeating: 7, count: 1_000), page: 0, of: book, siteChapterId: "c9")
+        await relaunched.work?.value
+
+        await relaunched.measure()
+        XCTAssertLessThanOrEqual(relaunched.used ?? .max, 2_500)
+    }
+
     /// Least recently *read*, not written longest ago. A book someone keeps coming back
     /// to should outlive one they abandoned in an evening — and the chapter they are
     /// looking at right now is the one thing that must never go.

@@ -208,10 +208,24 @@ final class LibrarySearchTests: XCTestCase {
     /// storage screen would go on reporting space it has already handed over.
     func testDeletingDownloadsReclaimsTheStoredText() throws {
         try store.delete(.everything)
+        try store.reclaimDeleted()
         let rows = try database.writer.read { db in
             try Int.fetchOne(db, sql: #"SELECT count(*) FROM "chapterText""#)
         }
         XCTAssertEqual(rows, 0, "the searchable copy of deleted text is still on disk")
+    }
+
+    /// The space is handed back after the delete, and a chapter can be downloaded again in
+    /// between. Its text is not the deleted text any more.
+    func testReclaimingLeavesAChapterDownloadedAgainSearchable() throws {
+        try store.delete(.book(novel))
+        let orphans = try database.writer.read { db in try FullTextIndex.orphans(in: db) }
+        XCTAssertFalse(orphans.isEmpty, "precondition")
+        try store.save(paragraphs: traditional, book: novel, siteChapterId: "c2")
+
+        try database.writer.write { db in try FullTextIndex.forget(orphans, in: db) }
+
+        XCTAssertTrue(try search.hits(for: "玄重尺").contains { $0.book.id == novel.id })
     }
 
     /// And the index itself has to let go too.
@@ -222,6 +236,7 @@ final class LibrarySearchTests: XCTestCase {
     /// this feature's measurements is over half the size of the text again.
     func testDeletedTextLeavesNothingBehindInTheIndex() throws {
         try store.delete(.everything)
+        try store.reclaimDeleted()
         let indexed = try database.writer.read { db in
             try Int.fetchOne(
                 db,

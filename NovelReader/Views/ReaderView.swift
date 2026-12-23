@@ -1772,6 +1772,9 @@ final class ReaderModel {
     /// The chapter before the first one loaded, fetched and waiting for a moment when
     /// putting it on screen will not fight the reader's finger — see `showPreviousChapter`.
     private var pendingPrevious: LoadedChapter?
+    /// The last fetch upwards failed. Asked again at the next touch rather than on the next
+    /// scrolled frame, which offline is a failed request and a redraw per frame.
+    @ObservationIgnored private var previousFailed = false
     /// Set by `jump`, spent when the renderer says that jump has landed — see
     /// `clearScrollTarget` and `loadStoredPrevious`. A flag rather than a call at the end
     /// of `jump`, because the moment worth acting on is not when the chapter loads, it is
@@ -1891,6 +1894,7 @@ final class ReaderModel {
         // `showPreviousChapter` to reject, so a jump can never be followed by a chapter
         // arriving above the one it landed in.
         pendingPrevious = nil
+        previousFailed = false
         generation += 1
         let mine = generation
         loaded = []
@@ -1966,7 +1970,8 @@ final class ReaderModel {
     }
 
     var canLoadPrevious: Bool {
-        guard !isLoading, pendingPrevious == nil, let first = loaded.first else { return false }
+        guard !isLoading, !previousFailed, pendingPrevious == nil, let first = loaded.first
+        else { return false }
         return first.chapter.index > 0
     }
 
@@ -2029,7 +2034,10 @@ final class ReaderModel {
         guard chapters.indices.contains(target) else { return }
         isLoading = true
         defer { isLoading = false }
-        guard let content = try? await content(of: chapters[target]) else { return }
+        guard let content = try? await content(of: chapters[target]) else {
+            previousFailed = true
+            return
+        }
         pendingPrevious = content
         showPreviousChapter()
     }
@@ -2112,6 +2120,7 @@ final class ReaderModel {
     func touch(down: Bool) {
         guard isTouching != down else { return }
         isTouching = down
+        if down { previousFailed = false }
         if !down { showPreviousChapter() }
     }
 

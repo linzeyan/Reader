@@ -179,8 +179,14 @@ struct ComicReaderView: View {
                 autoScroll: autoScrolling && !(settings.controlsPause && showControls)
                     ? settings.comicScrollPace : nil,
                 onPlaceChange: { model.record($0) },
-                onNeedsNext: { Task { await model.loadNext() } },
-                onNeedsPrevious: { Task { await model.loadPrevious() } },
+                onNeedsNext: {
+                    guard model.canLoadNext else { return }
+                    Task { await model.loadNext() }
+                },
+                onNeedsPrevious: {
+                    guard model.canLoadPrevious else { return }
+                    Task { await model.loadPrevious() }
+                },
                 onTouch: { model.touch(down: $0) },
                 onTap: { zone in
                     // A tap on the middle band is the controls, in both readers — and so

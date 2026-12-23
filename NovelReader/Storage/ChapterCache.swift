@@ -76,7 +76,8 @@ final class ChapterCache {
     /// the estimate alone — eviction re-counts before it deletes anything — so the cost of
     /// it drifting is a number on the settings screen being a page or two out.
     ///
-    /// `nil` until something asks, so a launch that opens no book walks nothing.
+    /// `nil` until something asks or the first chapter is written, so a launch that opens no
+    /// book walks nothing.
     private(set) var used: Int64?
 
     let files: ChapterFileStore
@@ -208,7 +209,14 @@ final class ChapterCache {
                 (try? body()) != nil
             }.value
             guard written else { return }
-            self.used = (self.used ?? 0) + bytes
+            if let used = self.used {
+                self.used = used + bytes
+            } else {
+                let root = self.files.root
+                self.used = await Task.detached(priority: .utility) {
+                    Self.held(under: root).reduce(0) { $0 + $1.bytes }
+                }.value
+            }
             await self.evictIfOver()
         }
     }

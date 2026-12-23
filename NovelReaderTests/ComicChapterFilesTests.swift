@@ -38,6 +38,50 @@ final class ComicChapterFilesTests: XCTestCase {
         XCTAssertEqual(try urls.map { try Data(contentsOf: $0) }, pages(3))
     }
 
+    /// A whole volume can be one chapter. Read ahead of the writing, an 800-page archive was
+    /// 700 MB in memory at once.
+    func testEachPageIsOnDiskBeforeTheNextIsRead() throws {
+        let partial = files.pageDirectory(siteId: site, siteBookId: book, siteChapterId: chapter)
+            .appendingPathExtension("partial")
+        let count = try files.writePages(
+            siteId: site, siteBookId: book, siteChapterId: chapter
+        ) { add in
+            for page in 0..<3 {
+                try add(Data("page \(page)".utf8))
+                XCTAssertEqual(
+                    try FileManager.default.contentsOfDirectory(atPath: partial.path).count, page + 1
+                )
+            }
+        }
+        XCTAssertEqual(count, 3)
+        XCTAssertEqual(
+            files.pageURLs(siteId: site, siteBookId: book, siteChapterId: chapter).count, 3
+        )
+    }
+
+    /// Reading an archive can fail half way through a chapter that was already here. The
+    /// copy the reader had stays, and nothing half-written stays beside it.
+    func testAChapterThatFailsHalfWayLeavesTheOlderCopy() throws {
+        try files.writePages(pages(2), siteId: site, siteBookId: book, siteChapterId: chapter)
+
+        XCTAssertThrowsError(try files.writePages(
+            siteId: site, siteBookId: book, siteChapterId: chapter
+        ) { add in
+            try add(Data("new".utf8))
+            throw CocoaError(.fileReadCorruptFile)
+        })
+
+        let directory = files.pageDirectory(siteId: site, siteBookId: book, siteChapterId: chapter)
+        XCTAssertEqual(
+            try files.pageURLs(siteId: site, siteBookId: book, siteChapterId: chapter)
+                .map { try Data(contentsOf: $0) },
+            pages(2)
+        )
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: directory.appendingPathExtension("partial").path)
+        )
+    }
+
     /// Sorted by the number, not by the name. A webtoon can run past a thousand slices,
     /// and sorting as text would read page 1000 between 099 and 100 — a chapter that is
     /// all there and in the wrong order, which nothing else would report.

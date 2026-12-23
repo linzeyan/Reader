@@ -276,6 +276,14 @@ struct ChapterText {
             if let url = value as? URL { found.append(Link(range: range, url: url)) }
         }
         links = found
+
+        var pictures: [ArticlePicture] = []
+        composed.enumerateAttribute(
+            .attachment, in: NSRange(location: 0, length: composed.length)
+        ) { value, _, _ in
+            if let picture = value as? ArticlePicture { pictures.append(picture) }
+        }
+        ArticlePicture.link(pictures)
     }
 
     /// One block as attributed text.
@@ -479,50 +487,93 @@ struct ChapterText {
             width: (CGFloat(width) * scale).rounded(),
             height: (CGFloat(height) * scale).rounded()
         )
-        guard let image = decoded(
-            at: layout.directory.appendingPathComponent(file),
-            fitting: size,
+        guard let attachment = ArticlePicture(
+            file: layout.directory.appendingPathComponent(file),
+            size: size,
             scale: layout.displayScale
         ) else { return alt() }
-
-        let attachment = NSTextAttachment()
-        attachment.image = image
-        attachment.bounds = CGRect(origin: .zero, size: size)
         let composed = NSMutableAttributedString(attachment: attachment)
         composed.addAttributes([.paragraphStyle: style], range: NSRange(location: 0, length: composed.length))
         return composed
     }
+}
 
-    /// The picture, decoded once at the size it is going to be drawn at.
-    ///
-    /// `UIImage(contentsOfFile:)` was what this did, and it is why an article scrolled
-    /// worse than a novel. The canvas redraws every visible line on every scroll frame —
-    /// see `ReaderTextScrollView.scrollViewDidScroll` — and an attachment holding the
-    /// stored file at its own size makes each of those frames a resample of up to four
-    /// megapixels down to a column about a thousand pixels across, on the thread doing the
-    /// scrolling. A novel has no attachments, which is the whole of the difference a
-    /// reader can feel. Decoded to its on-screen size instead, the same per-frame draw is
-    /// a straight blit.
-    ///
-    /// It is also the memory: a stored picture is capped at 2048 pixels on its long edge,
-    /// which is twelve megabytes of bitmap apiece, and an illustrated post carries twenty.
-    ///
-    /// `ComicPageStore.decode` is this call for these reasons, against pages several times
-    /// larger. The difference is only where the scale comes from: a comic page is decoded
-    /// off the main thread and told what screen it is for, and so is this — `layout` is
-    /// built by the renderer, because `ChapterText` is composed on a background queue
-    /// where `UITraitCollection.current` is not the screen's.
-    private static func decoded(at url: URL, fitting size: CGSize, scale: CGFloat) -> UIImage? {
-        let scale = max(scale, 1)
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+/// One of an article's pictures, decoded at the size it is drawn at when it is drawn.
+///
+/// Laid out from `bounds` alone, so a loaded article holds no bitmaps: they live in a
+/// cache with a ceiling, shared by every article in the window. Drawing one decodes its
+/// neighbours in the background, which is what keeps the decode off the scrolling thread.
+final class ArticlePicture: NSTextAttachment, @unchecked Sendable {
+    static let cache: NSCache<NSObject, UIImage> = {
+        let cache = NSCache<NSObject, UIImage>()
+        cache.totalCostLimit = 64 << 20
+        return cache
+    }()
+    private static let queue = DispatchQueue(label: "article.pictures", qos: .userInitiated)
+
+    private let key = NSObject()
+    private let file: URL
+    private let scale: CGFloat
+    private let decoding = NSLock()
+    private weak var previous: ArticlePicture?
+    private weak var next: ArticlePicture?
+
+    init?(file: URL, size: CGSize, scale: CGFloat) {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              CGImageSourceCopyPropertiesAtIndex(source, 0, nil) != nil
+        else { return nil }
+        self.file = file
+        self.scale = max(scale, 1)
+        super.init(data: nil, ofType: nil)
+        bounds = CGRect(origin: .zero, size: size)
+    }
+
+    deinit { Self.cache.removeObject(forKey: key) }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    static func link(_ pictures: [ArticlePicture]) {
+        for (one, other) in zip(pictures, pictures.dropFirst()) {
+            one.next = other
+            other.previous = one
+        }
+        pictures.first?.warm()
+        if pictures.count > 1 { pictures.last?.warm() }
+    }
+
+    override var image: UIImage? {
+        get {
+            next?.warm()
+            previous?.warm()
+            return decoded()
+        }
+        set {}
+    }
+
+    private func warm() {
+        guard Self.cache.object(forKey: key) == nil else { return }
+        Self.queue.async { [weak self] in _ = self?.decoded() }
+    }
+
+    private func decoded() -> UIImage? {
+        if let image = Self.cache.object(forKey: key) { return image }
+        return decoding.withLock {
+            if let image = Self.cache.object(forKey: key) { return image }
+            guard let image = decode() else { return nil }
+            let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+            Self.cache.setObject(image, forKey: key, cost: cost)
+            return image
+        }
+    }
+
+    private func decode() -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            // Decoded here rather than lazily at the first draw, which would otherwise be
-            // a stutter the first time each picture came on screen — during a scroll,
-            // which is exactly when it must not happen.
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(size.width, size.height) * scale,
+            kCGImageSourceThumbnailMaxPixelSize: max(bounds.width, bounds.height) * scale,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         else { return nil }

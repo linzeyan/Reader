@@ -191,6 +191,61 @@ final class ArticleTextTests: XCTestCase {
         )
     }
 
+    /// Fifteen articles stay loaded around the reader, so a layout that kept its bitmaps
+    /// would cost hundreds of megabytes that nobody is looking at.
+    func testALaidOutArticleDrawsItsPictureWithoutKeepingIt() throws {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("ArticleTextTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let red = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 300)).image { _ in
+            UIColor.red.setFill()
+            UIRectFill(CGRect(x: 0, y: 0, width: 300, height: 300))
+        }
+        try XCTUnwrap(red.pngData()).write(to: directory.appendingPathComponent("0.png"))
+        let composed = text(
+            [ArticleBlock(
+                kind: .image, runs: [],
+                image: ImageRef(source: "https://example.com/a.png", file: "0.png", width: 300, height: 300)
+            )],
+            layout: ArticleLayout(width: 300, maxImageHeight: 500, directory: directory, displayScale: 1)
+        )
+        let column = ChapterColumn(text: composed, width: 300)
+        column.layOut()
+
+        let size = CGSize(width: 300, height: column.height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        autoreleasepool {
+            let drawn = UIGraphicsImageRenderer(size: size, format: format).image {
+                column.draw(CGRect(origin: .zero, size: size), in: $0.cgContext)
+            }
+            XCTAssertGreaterThan(redPixels(in: drawn), 80_000, "the picture has to reach the page")
+        }
+
+        let picture = try XCTUnwrap(composed.attributed.attribute(
+            .attachment, at: composed.paragraphRanges[0].location, effectiveRange: nil
+        ) as? NSTextAttachment)
+        weak var bitmap: UIImage?
+        autoreleasepool { bitmap = picture.image }
+        XCTAssertNotNil(bitmap)
+        ArticlePicture.cache.removeAllObjects()
+        XCTAssertNil(bitmap, "only the cache may hold a decoded picture, not the layout")
+    }
+
+    private func redPixels(in image: UIImage) -> Int {
+        guard let source = image.cgImage else { return 0 }
+        var bytes = [UInt8](repeating: 0, count: source.width * source.height * 4)
+        CGContext(
+            data: &bytes, width: source.width, height: source.height, bitsPerComponent: 8,
+            bytesPerRow: source.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )?.draw(source, in: CGRect(x: 0, y: 0, width: source.width, height: source.height))
+        return stride(from: 0, to: bytes.count, by: 4).filter {
+            bytes[$0] > 200 && bytes[$0 + 1] < 60 && bytes[$0 + 2] < 60
+        }.count
+    }
+
     func testASmallPictureIsNotBlownUpToFillTheMeasure() throws {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("ArticleTextTests-\(UUID().uuidString)")

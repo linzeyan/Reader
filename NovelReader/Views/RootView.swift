@@ -167,10 +167,11 @@ struct RootView: View {
             await env.refreshFeeds()
             // After the refresh, because what the publisher still lists is the line
             // retention will not delete past, and the refresh is what re-draws it.
-            env.purgeExpiredArticles()
+            await env.purgeExpiredArticles()
             // Last, and on its own thread: this is the one piece of launch work nobody is
             // waiting for, and it must not delay the two above it, which decide what the
             // shelf shows.
+            env.reclaimDeletedDownloads()
             env.indexDownloadedText()
         }
         // Only the two ends of the transition. `.inactive` also arrives for a

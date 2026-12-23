@@ -123,7 +123,7 @@ final class FeedService {
 
         var parsed: ParsedFeed
         do {
-            parsed = try FeedParser.parse(body, url: response.landed)
+            parsed = try await Self.parse(body, at: response.landed)
         } catch {
             // The original error, not a discovery one, when the page names no feed: an
             // address that is simply not a feed is what the reader has to be told, and
@@ -134,7 +134,7 @@ final class FeedService {
             }
             response = try await read(declared, validators: nil)
             guard let declaredBody = response.body else { throw FeedError.http(304) }
-            parsed = try FeedParser.parse(declaredBody, url: response.landed)
+            parsed = try await Self.parse(declaredBody, at: response.landed)
         }
         // The address it *landed* on, not the one that was typed. A feed reached over
         // `http` that redirects to `https`, or through a trailing-slash rewrite, would
@@ -156,14 +156,17 @@ final class FeedService {
     @discardableResult
     func refresh(_ book: Book) async throws -> [Chapter] {
         guard let url = Self.url(from: book.siteBookId) else { throw FeedError.badAddress }
-        let response = try await read(url, validators: try repo.feedFetchState(bookId: book.id))
-        try repo.saveFeedFetchState(response.state(for: book.id))
+        let previous = try repo.feedFetchState(bookId: book.id)
+        let response = try await read(url, validators: previous)
+        var state = response.state(for: book.id)
+        state.windowOldestAt = previous?.windowOldestAt
+        try repo.saveFeedFetchState(state)
         if let body = response.body {
             // No discovery on this path, unlike subscribing. A subscription's address was
             // a feed the day it was added, so a page coming back from it means the
             // publisher moved or lost it — and following whatever that page declares
             // would quietly repoint the book at another feed's articles.
-            try await store(try FeedParser.parse(body, url: response.landed), in: book)
+            try await store(try await Self.parse(body, at: response.landed), in: book)
         } else {
             // A `304` is a successful read of the index that found nothing in it, so the
             // catalog is as fresh as if the whole document had come back. Without this
@@ -296,7 +299,9 @@ final class FeedService {
     /// - Returns: how many articles went, so a caller can decide whether anything on
     ///   screen needs re-reading.
     @discardableResult
-    func purge(_ book: Book, policy: FeedRetention.Policy, now: Date = Date()) throws -> Int {
+    func purge(
+        _ book: Book, policy: FeedRetention.Policy, now: Date = Date()
+    ) async throws -> Int {
         guard book.kind == .feed, policy.keepCount > 0 else { return 0 }
         let chapters = try repo.chapters(bookId: book.id)
         let marked = Set(
@@ -313,11 +318,14 @@ final class FeedService {
         )
         guard !doomed.isEmpty else { return 0 }
 
-        for chapter in doomed {
-            try? downloads.delete(.chapter(book: book, siteChapterId: chapter.siteChapterId))
-        }
-        try repo.removeChapters(bookId: book.id, siteChapterIds: doomed.map(\.siteChapterId))
-        return doomed.count
+        let (repo, downloads) = (self.repo, self.downloads)
+        let ids = doomed.map(\.siteChapterId)
+        try? downloads.delete(ids, of: book)
+        try await Task.detached(priority: .utility) {
+            try? downloads.reclaimDeleted()
+            try repo.removeChapters(bookId: book.id, siteChapterIds: ids)
+        }.value
+        return ids.count
     }
 
     // MARK: - Fetching
@@ -340,6 +348,10 @@ final class FeedService {
                 bookId: bookId, etag: etag, lastModified: lastModified, checkedAt: checkedAt
             )
         }
+    }
+
+    private nonisolated static func parse(_ body: Data, at url: URL) async throws -> ParsedFeed {
+        try FeedParser.parse(body, url: url)
     }
 
     private func read(_ url: URL, validators: FeedFetchState?) async throws -> Response {

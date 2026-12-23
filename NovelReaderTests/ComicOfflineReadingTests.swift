@@ -113,6 +113,60 @@ final class ComicOfflineReadingTests: XCTestCase {
         XCTAssertNotNil(store.image(page: 0))
     }
 
+    /// The renderer asks for the next chapter on every scrolled frame. While a failure is
+    /// showing, only the reader's retry may ask.
+    func testAChapterThatFailedIsNotAskedForAgainByScrolling() async throws {
+        try env.repo.replaceCatalog(bookId: book.id, entries: [
+            (siteChapterId: siteChapterId, title: "第1話", url: "https://comic.test/1"),
+            (siteChapterId: "c2", title: "第2話", url: "https://comic.test/2"),
+        ])
+        try env.downloads.save(
+            pages: [Self.png(width: 80, height: 120)], book: book, siteChapterId: siteChapterId
+        )
+        let model = ComicReaderModel(book: book, env: env)
+        await model.start(at: .chapterStart(siteChapterId))
+        XCTAssertTrue(model.canLoadNext)
+
+        await model.loadNext()
+
+        XCTAssertNotNil(model.error)
+        XCTAssertFalse(model.canLoadNext)
+        XCTAssertFalse(model.canLoadPrevious)
+    }
+
+    /// A page read off the disk keeps no bytes, so while it is being decoded the only thing
+    /// that says it is on its way is the decode itself.
+    func testAPageBeingDecodedIsNotReadAgain() async throws {
+        try env.downloads.save(
+            pages: [Self.png(width: 1_200, height: 1_800)], book: book, siteChapterId: siteChapterId
+        )
+        let url = try XCTUnwrap(
+            files.pageURLs(siteId: siteId, siteBookId: siteBookId, siteChapterId: siteChapterId).first
+        )
+        let store = ComicPageStore(
+            urls: [url],
+            chapterPage: URL(string: "https://comic.test/1")!,
+            fetcher: ImageFetcher(session: Self.refusingSession())
+        )
+        var reads = 0
+        store.cached = { _ in
+            reads += 1
+            return url
+        }
+        // Told as soon as the bytes land, which is the moment the decode starts; the frames
+        // scrolled until it finishes are these.
+        store.onSize = { _, _ in
+            Task { @MainActor in for _ in 0..<10 { store.setWindow(0..<1, width: 80) } }
+        }
+        let drawn = expectation(description: "image")
+        store.onImage = { _ in drawn.fulfill() }
+
+        store.setWindow(0..<1, width: 80)
+        await fulfillment(of: [drawn], timeout: 5)
+
+        XCTAssertEqual(reads, 1)
+    }
+
     /// The page a download could not get, on the other side of the same promise.
     ///
     /// Its marker on disk is empty, and the store has to report that as a failure —

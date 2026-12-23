@@ -141,6 +141,28 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertEqual(try library.allBooks().count, 3)
     }
 
+    func testDeletingSeveralChaptersLeavesTheOthers() throws {
+        try store.delete(["c1"], of: bookA)
+
+        let counts = try downloadedCounts()
+        XCTAssertEqual(counts.a, 1)
+        XCTAssertEqual(counts.b, 2)
+        XCTAssertFalse(store.files.exists(siteId: "alpha", siteBookId: "1", siteChapterId: "c1"))
+        XCTAssertTrue(store.files.exists(siteId: "alpha", siteBookId: "1", siteChapterId: "c2"))
+    }
+
+    /// Deleting only moves the files aside, so that no screen waits for them. A reader who
+    /// deletes to get space back has to get it.
+    func testReclaimingErasesWhatWasDeleted() throws {
+        let trash = tempRoot.appendingPathExtension("deleted")
+        try store.delete(.everything)
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: trash.path).isEmpty)
+
+        try store.reclaimDeleted()
+
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: trash.path).isEmpty)
+    }
+
     func testDeleteIsIdempotent() throws {
         try store.delete(.book(bookA))
         XCTAssertNoThrow(try store.delete(.book(bookA)))

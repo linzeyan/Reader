@@ -147,7 +147,7 @@ final class ComicPageStore {
             decodedFor[page] = nil
         }
         for page in wanted where urls.indices.contains(page) {
-            if images[page] != nil || failed.contains(page) { continue }
+            if images[page] != nil || failed.contains(page) || decoding.contains(page) { continue }
             if let data = bytes[page] {
                 decode(page: page, data: data, width: width)
             } else {

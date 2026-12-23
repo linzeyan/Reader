@@ -20,11 +20,26 @@ class ComicPagesTest {
     @Test
     fun aMissingPageHoldsItsPlaceAndIsFilledInPlace() {
         val chapter = File(folder.root, "chapter")
-        pages.write(listOf("a".toByteArray(), null, "c".toByteArray()), chapter)
+        pages.write(sequenceOf("a".toByteArray(), null, "c".toByteArray()), chapter)
         assertEquals(listOf("a", "gap", "c"), shape(chapter))
 
         pages.store("b".toByteArray(), ComicPages.Page(1, File(chapter, ComicPages.name(1)), "https://example.com/2.jpg"))
         assertEquals(listOf("a", "b", "c"), shape(chapter))
+    }
+
+    // A whole volume can be one chapter: read ahead of the writing, it is hundreds of
+    // megabytes on a heap that has not got them.
+    @Test
+    fun eachPageIsOnDiskBeforeTheNextIsRead() {
+        val chapter = File(folder.root, "chapter")
+        val written = pages.write(sequence {
+            for (n in 0..<3) {
+                if (n > 0) assertEquals("${n - 1}", File("${chapter.path}.partial", ComicPages.name(n - 1)).readText())
+                yield("$n".toByteArray())
+            }
+        }, chapter)
+        assertEquals(3, written)
+        assertEquals(listOf("0", "1", "2"), shape(chapter))
     }
 
     // A crash between a filled page landing and its marker going leaves both: the page wins,

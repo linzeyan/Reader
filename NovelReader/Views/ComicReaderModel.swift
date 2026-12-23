@@ -150,6 +150,21 @@ final class ComicReaderModel {
         loaded = [chapter]
     }
 
+    /// Asked before a task is spawned: the renderer asks on every scrolled frame inside the
+    /// prefetch lead. Never while a failure is showing — the same rule as
+    /// `ReaderModel.canLoadNext`.
+    var canLoadNext: Bool {
+        guard error == nil, !isLoading, let last = loaded.last else { return false }
+        return chapters.indices.contains(last.chapter.index + 1)
+    }
+
+    var canLoadPrevious: Bool {
+        guard error == nil, !isLoading, pendingPrevious == nil, let first = loaded.first else {
+            return false
+        }
+        return first.chapter.index > 0
+    }
+
     func loadNext() async {
         guard !isLoading, let last = loaded.last else { return }
         let next = last.chapter.index + 1

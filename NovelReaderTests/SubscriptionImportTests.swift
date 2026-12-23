@@ -190,4 +190,22 @@ final class SubscriptionImportTests: XCTestCase {
             ]
         )
     }
+
+    /// The launch sweeps the shelf and the app becoming active sweeps it again a moment
+    /// later. One launch is one request per feed.
+    func testTwoSweepsAtOnceReadEachFeedOnce() async throws {
+        let book = try env.repo.bookmark(
+            siteId: Book.feedSiteId, siteBookId: "https://sweep.example/rss", kind: .feed, title: "S"
+        )
+        env.reloadLibrary()
+        XCTAssertTrue(book.isCatalogStale, "precondition")
+        StubProtocol.answer = .status(500)
+        StubProtocol.requests = 0
+
+        async let launch: Void = env.refreshFeeds()
+        async let active: Void = env.refreshFeeds()
+        _ = await (launch, active)
+
+        XCTAssertEqual(StubProtocol.requests, 1)
+    }
 }

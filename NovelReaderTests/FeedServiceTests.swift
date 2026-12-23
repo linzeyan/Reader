@@ -190,6 +190,9 @@ final class FeedServiceTests: XCTestCase {
         // And the validators survive a 304, which carries none of its own. Dropped, the
         // next request would be unconditional and the feed downloaded in full again.
         XCTAssertEqual(try repo.feedFetchState(bookId: book.id)?.etag, "\"abc\"")
+        // So does the line retention will not delete past. Without it nothing is ever
+        // deleted, and a quiet feed answers `304` to nearly every read.
+        XCTAssertNotNil(try repo.feedFetchState(bookId: book.id)?.windowOldestAt)
     }
 
     /// The second refresh must put only the *new* article through the extractor. The one

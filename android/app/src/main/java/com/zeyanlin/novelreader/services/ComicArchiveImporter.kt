@@ -94,14 +94,12 @@ class ComicArchiveImporter(private val context: Context, private val library: Li
             incoming.forEachIndexed { offset, (id, chapter) ->
                 currentCoroutineContext().ensureActive()
                 // The bytes decide: a `.jpg` that is really an error page is a page nothing can draw.
-                val pages = chapter.pages.mapNotNull { entry ->
+                val pages = chapter.pages.asSequence().mapNotNull { entry ->
                     zip.getInputStream(zip.getEntry(entry)).use { it.readBytes() }.takeIf { ImageFormat.sniff(it) != null }
-                }
-                if (pages.isEmpty()) {
+                }.onEach { firstPage = firstPage ?: it }
+                if (comics.write(pages, comics.downloaded(book.id, id)) == 0) {
                     skipped += id
                 } else {
-                    firstPage = firstPage ?: pages.first()
-                    comics.write(pages, comics.downloaded(book.id, id))
                     written += id
                     library.markDownloaded(Chapter.makeId(book.id, id))
                 }
