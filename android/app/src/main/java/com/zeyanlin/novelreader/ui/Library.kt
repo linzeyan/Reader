@@ -343,7 +343,7 @@ fun LibraryScreen() {
                             onClick = { unlessSwiped { nav.push(Route.BookDetail(row.book.id)) } },
                             separatorStart = RowPadding + 44.dp + 12.dp,
                             swipe = { content ->
-                                ShelfSwipe(
+                                RowSwipe(
                                     open = swiped == row.book.id,
                                     onOpen = { swiped = if (it) row.book.id else null },
                                     leading = listOfNotNull(
@@ -362,10 +362,13 @@ fun LibraryScreen() {
                                             SwipeAction("複製原始網址", Symbols.Link, Color(0xFF8E8E93)) { clipboard.setText(AnnotatedString(url)) }
                                         },
                                     ),
+                                    trailing = listOf(
+                                        // systemIndigo, as iOS tints rename.
+                                        SwipeAction("自訂書名", Symbols.Pencil, Color(if (p.dark) 0xFF5E5CE6 else 0xFF5856D6)) { renaming = row.book },
+                                        SwipeAction("刪除", Symbols.Trash, p.red, leaves = true) { app.deleteBook(row.book.id) },
+                                    ),
                                     // A bookmark can be added again; an imported file cannot, so only it asks.
                                     confirmation = if (row.book.isLocal) LOCAL_DELETE else null,
-                                    onDelete = { app.deleteBook(row.book.id) },
-                                    onRename = { renaming = row.book },
                                     content = content,
                                 )
                             },
@@ -431,12 +434,12 @@ internal enum class SwipeRest { CLOSED, OPEN, DELETE, LEAD_OPEN, LEAD }
 
 /**
  * The decision iOS's swipe actions make on release. [offset] is how far the row was dragged, left
- * negative; [reveal] is how wide its trailing buttons are, [lead] its leading ones — null when it has
- * none. Past half the buttons they stay out, and a flick opens or shuts them whatever the distance. Past
+ * negative; [reveal] is how wide its trailing buttons are, [lead] its leading ones — either null when it
+ * has none. Past half the buttons they stay out, and a flick opens or shuts them whatever the distance. Past
  * the midpoint between the buttons and the row's far edge it does that edge's first action — deletes, or
  * the first leading one — as iOS's full swipe does: by distance alone, so speed never deletes by accident.
  */
-internal fun swipeRest(offset: Float, velocity: Float, reveal: Float, width: Float, lead: Float?, fling: Float) = when {
+internal fun swipeRest(offset: Float, velocity: Float, reveal: Float?, width: Float, lead: Float?, fling: Float) = when {
     offset > 0f -> when {
         lead == null -> SwipeRest.CLOSED
         offset > (lead + width) / 2 -> SwipeRest.LEAD
@@ -445,6 +448,7 @@ internal fun swipeRest(offset: Float, velocity: Float, reveal: Float, width: Flo
         offset > lead / 2 -> SwipeRest.LEAD_OPEN
         else -> SwipeRest.CLOSED
     }
+    reveal == null -> SwipeRest.CLOSED
     -offset > (reveal + width) / 2 -> SwipeRest.DELETE
     velocity < -fling -> SwipeRest.OPEN
     velocity > fling -> SwipeRest.CLOSED
@@ -453,17 +457,19 @@ internal fun swipeRest(offset: Float, velocity: Float, reveal: Float, width: Flo
 }
 
 /**
- * The shelf row's swipes, as iOS lays them out: left opens on 自訂書名 and 刪除, right on the [leading]
- * actions — 標為已讀 and 複製原始網址 — and either stays open, or does its edge's first action outright when
- * dragged most of the way across. Its own rather than the shared swipe, which commits a single action
- * per edge.
+ * A row's swipes, as iOS lays them out: left opens on the [trailing] actions, right on the [leading]
+ * ones, and either stays open, or does its edge's outermost action outright when dragged most of the
+ * way across. Not the shared swipe, which commits a single action per edge.
  */
 @Composable
-private fun ShelfSwipe(
-    open: Boolean, onOpen: (Boolean) -> Unit, leading: List<SwipeAction>, confirmation: String?,
-    onDelete: () -> Unit, onRename: () -> Unit, content: @Composable () -> Unit,
+internal fun RowSwipe(
+    open: Boolean, onOpen: (Boolean) -> Unit, leading: List<SwipeAction>, trailing: List<SwipeAction>,
+    /** Asked before an action that [SwipeAction.leaves]. */
+    confirmation: String? = null,
+    /** Off for an action that cannot be taken back: it then takes a swipe and a tap. */
+    fullTrailing: Boolean = true,
+    content: @Composable () -> Unit,
 ) {
-    val p = LocalPalette.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     // Not saveable, for SwipeToDelete's reason: a lazy list would hand a deleted row's state to whatever
@@ -471,7 +477,7 @@ private fun ShelfSwipe(
     val offset = remember { Animatable(0f) }
     var width by remember { mutableFloatStateOf(0f) }
     var asking by remember { mutableStateOf(false) }
-    val reveal = with(density) { 160.dp.toPx() }
+    val reveal = if (trailing.isEmpty()) null else with(density) { 80.dp.toPx() } * trailing.size
     // Wider than each of the trailing pair's 80: 複製原始網址 is six characters to their four, and clipped at
     // 80 once the system font is a step larger.
     val lead = if (leading.isEmpty()) null else with(density) { 96.dp.toPx() } * leading.size
@@ -481,30 +487,27 @@ private fun ShelfSwipe(
         onOpen(false)
         scope.launch { offset.animateTo(0f) }
     }
-    // Off the edge first, as a full swipe leaves it; then gone, or back if the question is declined.
-    fun delete() {
+    // Done and shut, as iOS shuts a row once one of its buttons has been pressed. A row that leaves goes
+    // off the edge first, as a full swipe leaves it; then gone, or back if the question is declined.
+    fun act(action: SwipeAction) {
+        if (!action.leaves) {
+            action.act()
+            close()
+            return
+        }
         scope.launch {
             offset.animateTo(-width)
             onOpen(false)
-            if (confirmation != null) asking = true else onDelete()
+            if (confirmation != null) asking = true else action.act()
         }
-    }
-    fun rename() {
-        onRename()
-        close()
-    }
-    // Done and shut, as iOS shuts a row once one of its buttons has been pressed.
-    fun act(action: SwipeAction) {
-        action.act()
-        close()
     }
     // Another row opened, or the shelf was touched elsewhere. Only a row resting open shuts: one on its
     // way off the edge is being deleted.
-    LaunchedEffect(open) { if (!open && (offset.targetValue == -reveal || offset.targetValue == lead)) offset.animateTo(0f) }
+    LaunchedEffect(open) { if (!open && (offset.targetValue == reveal?.unaryMinus() || offset.targetValue == lead)) offset.animateTo(0f) }
     if (asking) {
         ActionSheet(confirmation, "刪除", onAction = {
             asking = false
-            onDelete()
+            trailing.last().act()
         }, onDismiss = {
             asking = false
             scope.launch { offset.animateTo(0f) }
@@ -513,10 +516,7 @@ private fun ShelfSwipe(
     Box(
         Modifier.fillMaxWidth().onSizeChanged { width = it.width.toFloat() }.semantics {
             // A swipe nobody using TalkBack can make: the same buttons, as actions on the row.
-            customActions = leading.map { CustomAccessibilityAction(it.label) { act(it); true } } + listOf(
-                CustomAccessibilityAction("自訂書名") { rename(); true },
-                CustomAccessibilityAction("刪除") { delete(); true },
-            )
+            customActions = (leading + trailing).map { CustomAccessibilityAction(it.label) { act(it); true } }
         },
     ) {
         val x = offset.value
@@ -528,31 +528,33 @@ private fun ShelfSwipe(
                 }
             }
         }
-        if (x < 0f) Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End) {
+        if (x < 0f && reveal != null) Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End) {
             Row(Modifier.fillMaxHeight().width(with(density) { (-x).toDp() })) {
-                // Past the line, 刪除 takes the whole strip: what letting go now will do. systemIndigo, as iOS tints rename.
-                if (-x <= (reveal + width) / 2) SwipeButton("自訂書名", Symbols.Pencil, Color(if (p.dark) 0xFF5E5CE6 else 0xFF5856D6), ::rename)
-                SwipeButton("刪除", Symbols.Trash, p.red, ::delete)
+                // Past the line, the last takes the whole strip: what letting go now will do.
+                for (action in if (-x <= (reveal + width) / 2) trailing else trailing.takeLast(1)) {
+                    SwipeButton(action.label, action.icon, action.color) { act(action) }
+                }
             }
         }
         Box(
             Modifier.offset { IntOffset(x.roundToInt(), 0) }.draggable(
                 rememberDraggableState { delta ->
-                    scope.launch { offset.snapTo((offset.value + delta).coerceIn(-width, if (lead != null) width else 0f)) }
+                    scope.launch { offset.snapTo((offset.value + delta).coerceIn(if (reveal != null) -width else 0f, if (lead != null) width else 0f)) }
                 },
                 Orientation.Horizontal,
                 onDragStopped = { velocity ->
-                    when (swipeRest(offset.value, velocity, reveal, width, lead, fling)) {
+                    val rest = swipeRest(offset.value, velocity, reveal, width, lead, fling)
+                    when (if (rest == SwipeRest.DELETE && !fullTrailing) SwipeRest.OPEN else rest) {
                         SwipeRest.OPEN -> {
                             onOpen(true)
-                            offset.animateTo(-reveal)
+                            offset.animateTo(-reveal!!)
                         }
                         SwipeRest.LEAD_OPEN -> {
                             onOpen(true)
                             offset.animateTo(lead!!)
                         }
                         SwipeRest.CLOSED -> close()
-                        SwipeRest.DELETE -> delete()
+                        SwipeRest.DELETE -> act(trailing.last())
                         SwipeRest.LEAD -> act(leading.first())
                     }
                 },

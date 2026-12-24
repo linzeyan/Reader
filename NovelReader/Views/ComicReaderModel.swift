@@ -210,75 +210,79 @@ final class ComicReaderModel {
     private func fetch(_ chapter: Chapter, generation mine: Int) async -> LoadedChapter? {
         let began = CACurrentMediaTime()
         env.trace.note("fetch idx=\(chapter.index) kind=comic")
-        guard let page = URL(string: chapter.url) else {
-            env.trace.note("fetchFail idx=\(chapter.index) err=badURL after=0.0")
-            error = String(localized: "reader.error.badURL")
-            return nil
-        }
         isLoading = true
         defer { isLoading = false }
-        // Local pages win, and are looked for before the site rule is: a downloaded
-        // chapter must open with no network at all — the entire point of downloading it
-        // — and that has to hold for a book whose rule this device never installed.
-        // `ComicPageStore` reads whichever kind of address it is handed, so nothing
-        // above this line knows which happened.
-        let stored = await storedPages(of: chapter)
-        guard mine == generation else { return nil }
-        if !stored.isEmpty {
-            let opened = await opening(chapter, from: stored, page: page, generation: mine)
-            env.trace.note(
-                String(
-                    format: "fetchOK idx=%d src=disk pages=%d after=%.1f",
-                    chapter.index, opened?.imageURLs.count ?? -1,
-                    CACurrentMediaTime() - began
-                )
-            )
-            return opened
-        }
-        guard let rule = env.sites.rule(id: book.siteId) else {
-            env.trace.note("fetchFail idx=\(chapter.index) err=noRule after=0.0")
-            error = String(localized: "book.missingRule")
-            return nil
-        }
         do {
-            let urls = try await env.bookService.chapterImageURLs(rule: rule, chapter: chapter)
+            let opened = try await Self.open(chapter, of: book, env: env)
             guard mine == generation else { return nil }
             env.trace.note(
                 String(
-                    format: "fetchOK idx=%d src=net pages=%d after=%.1f",
-                    chapter.index, urls.count, CACurrentMediaTime() - began
+                    format: "fetchOK idx=%d src=%@ pages=%d after=%.1f",
+                    chapter.index, opened.imageURLs.contains(where: \.isFileURL) ? "disk" : "net",
+                    opened.imageURLs.count, CACurrentMediaTime() - began
                 )
             )
-            // Every page read online is kept, and looked for before it is asked for
-            // again. That is what makes scrolling back through a chapter — or opening it
-            // again tomorrow — a disk read rather than fifty more requests, and what lets
-            // the store hold only six pages' bytes in memory without the reader paying
-            // for the seventh twice.
-            let cache = env.cache
-            let book = self.book
-            let siteChapterId = chapter.siteChapterId
-            return LoadedChapter(
-                chapter: chapter, imageURLs: urls, chapterPage: page,
-                keepPage: { index, bytes in
-                    cache.store(bytes, page: index, of: book, siteChapterId: siteChapterId)
-                },
-                cachedPage: { index in
-                    cache.page(index, of: book, siteChapterId: siteChapterId)
-                },
-                missingPages: []
-            )
+            return opened
         } catch {
             guard mine == generation else { return nil }
             env.trace.note(
                 String(
                     format: "fetchFail idx=%d err=%@ after=%.1f",
-                    chapter.index, WebFetcher.traceName(of: error),
+                    chapter.index,
+                    (error as? OpeningError)?.rawValue ?? WebFetcher.traceName(of: error),
                     CACurrentMediaTime() - began
                 )
             )
             report(error)
             return nil
         }
+    }
+
+    enum OpeningError: String, LocalizedError {
+        case badURL
+        case noRule
+
+        var errorDescription: String? {
+            switch self {
+            case .badURL: return String(localized: "reader.error.badURL")
+            case .noRule: return String(localized: "book.missingRule")
+            }
+        }
+    }
+
+    /// One chapter, ready to be drawn: what the reader and the catalog's preview both show.
+    static func open(
+        _ chapter: Chapter, of book: Book, env: AppEnvironment
+    ) async throws -> LoadedChapter {
+        guard let page = URL(string: chapter.url) else { throw OpeningError.badURL }
+        // Local pages win, and are looked for before the site rule is: a downloaded
+        // chapter must open with no network at all — the entire point of downloading it
+        // — and that has to hold for a book whose rule this device never installed.
+        // `ComicPageStore` reads whichever kind of address it is handed, so nothing
+        // above this line knows which happened.
+        let stored = await storedPages(of: chapter, in: book, env: env)
+        if !stored.isEmpty {
+            return await opening(chapter, of: book, from: stored, page: page, env: env)
+        }
+        guard let rule = env.sites.rule(id: book.siteId) else { throw OpeningError.noRule }
+        let urls = try await env.bookService.chapterImageURLs(rule: rule, chapter: chapter)
+        // Every page read online is kept, and looked for before it is asked for
+        // again. That is what makes scrolling back through a chapter — or opening it
+        // again tomorrow — a disk read rather than fifty more requests, and what lets
+        // the store hold only six pages' bytes in memory without the reader paying
+        // for the seventh twice.
+        let cache = env.cache
+        let siteChapterId = chapter.siteChapterId
+        return LoadedChapter(
+            chapter: chapter, imageURLs: urls, chapterPage: page,
+            keepPage: { index, bytes in
+                cache.store(bytes, page: index, of: book, siteChapterId: siteChapterId)
+            },
+            cachedPage: { index in
+                cache.page(index, of: book, siteChapterId: siteChapterId)
+            },
+            missingPages: []
+        )
     }
 
     /// A chapter that is on the device, with the pages it is short fetched from the site.
@@ -304,9 +308,9 @@ final class ComicReaderModel {
     /// the same number of pages in it — the chapter still opens, still reads, and still
     /// shows a retry button on the page it is short. A downloaded chapter must never
     /// need the network to be readable, and one page of it is not worth breaking that.
-    private func opening(
-        _ chapter: Chapter, from stored: [URL], page: URL, generation mine: Int
-    ) async -> LoadedChapter? {
+    private static func opening(
+        _ chapter: Chapter, of book: Book, from stored: [URL], page: URL, env: AppEnvironment
+    ) async -> LoadedChapter {
         let gaps = stored.indices.filter { ChapterFileStore.isGap(stored[$0]) }
         guard !gaps.isEmpty, let rule = env.sites.rule(id: book.siteId),
               let live = try? await env.bookService.chapterImageURLs(rule: rule, chapter: chapter),
@@ -320,12 +324,10 @@ final class ComicReaderModel {
                 keepPage: nil, cachedPage: nil, missingPages: []
             )
         }
-        guard mine == generation else { return nil }
         var urls = stored
         for gap in gaps { urls[gap] = live[gap] }
         let siteChapterId = chapter.siteChapterId
         let downloads = env.downloads
-        let book = self.book
         let fillable = Set(gaps)
         return LoadedChapter(
             chapter: chapter, imageURLs: urls, chapterPage: page,
@@ -362,7 +364,9 @@ final class ComicReaderModel {
     /// a chapter whose files went missing — deleted from the storage screen while its
     /// row was being rewritten — reads as not downloaded and is fetched, rather than
     /// opening as a chapter of no pages.
-    private func storedPages(of chapter: Chapter) async -> [URL] {
+    private static func storedPages(
+        of chapter: Chapter, in book: Book, env: AppEnvironment
+    ) async -> [URL] {
         guard chapter.isDownloaded else { return [] }
         let files = env.files
         let siteId = book.siteId
@@ -407,6 +411,20 @@ final class ComicReaderModel {
     func dropDistantChapters() {
         pendingPrevious = nil
         loaded = loaded.filter { $0.chapter.index == currentChapterIndex }
+    }
+
+    /// The reader stays on their page: the chapter on screen is opened again, from the site,
+    /// and one merely loaded either side is let go to be asked for when it is reached.
+    func deleteDownload(of chapter: Chapter) async {
+        guard env.deleteDownload(of: chapter, in: book), chapters.indices.contains(chapter.index)
+        else { return }
+        chapters[chapter.index].downloadedAt = nil
+        if chapter.index == currentChapterIndex {
+            await jump(toChapterAt: currentChapterIndex, page: currentPage)
+        } else if pendingPrevious?.chapter.id == chapter.id
+            || loaded.contains(where: { $0.chapter.id == chapter.id }) {
+            dropDistantChapters()
+        }
     }
 
     // MARK: - Position

@@ -23,7 +23,6 @@ struct ReaderView: View {
     @State private var model: ReaderModel?
     @State private var showControls = false
     @State private var showCatalog = false
-    @State private var previewing: Chapter?
     @State private var showSettings = false
     @State private var settings = ReaderSettings.shared
     /// Only read so that the theme that follows the system can answer which way it is
@@ -871,16 +870,6 @@ struct ReaderView: View {
 
     // MARK: - Controls
 
-    /// The same order the book's own catalog screen is in — one book, one direction.
-    /// A reader who put a serial newest-first is not asking for that only when they
-    /// arrive from the shelf.
-    private var catalogChapters: [Chapter] {
-        let all = model?.chapters ?? []
-        return env.librarySettings.isCatalogDescending(bookId: book.id, kind: book.kind)
-            ? Array(all.reversed())
-            : all
-    }
-
     /// The headings of the piece on screen, which is what the sheet's first tab lists.
     private var outlineEntries: [ReaderModel.LoadedChapter.OutlineEntry] {
         model?.currentLoadedChapter?.outline ?? []
@@ -948,53 +937,13 @@ struct ReaderView: View {
     }
 
     private var chapterList: some View {
-        ScrollViewReader { proxy in
-            // Hoisted out of the row builder, like the other two screens that draw
-            // `ChapterRow` — touching it per row makes drawing a thirteen-hundred-
-            // chapter list quadratic (see `BookDetailView`).
-            let lastReadIndex = book.lastReadIndex(in: model?.chapters ?? [])
-            List(catalogChapters) { chapter in
-                HStack {
-                    // Against the position the book was opened with, deliberately —
-                    // see `Chapter.isNew`, which explains why chapters read in this
-                    // session keep their marker until the reader leaves.
-                    ChapterRow(
-                        chapter: chapter,
-                        isMarked: chapter.isMarked(
-                            for: book.kind, lastReadIndex: lastReadIndex
-                        ),
-                        kind: book.kind
-                    )
-                    if chapter.index == model?.currentChapterIndex {
-                        Image(systemName: "chevron.right").font(.caption)
-                    }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    showCatalog = false
-                    Task { await model?.jump(toChapterAt: chapter.index) }
-                }
-                .accessibilityElement(children: .combine)
-                .previewsChapter(chapter, of: book, in: $previewing)
-                .accessibilityAddTraits(.isButton)
-                .swipeActions(edge: .leading) {
-                    if let link = chapter.webURL { CopyChapterLinkButton(link: link) }
-                }
-            }
-            .sheet(item: $previewing) { ChapterPreview(book: book, chapter: $0) }
-            // Opens where the reader is, not at chapter one. A catalog of thirteen
-            // hundred chapters that always starts at the top is a scroll the reader
-            // has to make every single time to find out where they already are.
-            // Centred rather than at the top, so the chapters either side of it —
-            // the ones worth going back to — come with it.
-            //
-            // In `task` because it runs after the first render: `scrollTo` needs rows
-            // to aim at, and there are none while the list is still being built.
-            .task {
-                guard let model, model.chapters.indices.contains(model.currentChapterIndex)
-                else { return }
-                proxy.scrollTo(model.chapters[model.currentChapterIndex].id, anchor: .center)
-            }
+        ChapterCatalogList(
+            book: book, chapters: model?.chapters ?? [], currentIndex: model?.currentChapterIndex
+        ) { chapter in
+            showCatalog = false
+            Task { await model?.jump(toChapterAt: chapter.index) }
+        } onDelete: { chapter in
+            model?.deleteDownload(of: chapter)
         }
     }
 }
@@ -2643,6 +2592,15 @@ final class ReaderModel {
         if reportedFraction != nil { reportedFraction = nil }
         persistProgress(.reading)
         tracePlace("voice")
+    }
+
+    /// What is on screen stays: its text is already here, and only the next visit has to
+    /// fetch it.
+    func deleteDownload(of chapter: Chapter) {
+        guard env.deleteDownload(of: chapter, in: book),
+              let at = chapters.firstIndex(where: { $0.id == chapter.id })
+        else { return }
+        chapters[at].downloadedAt = nil
     }
 
     /// Gives back every chapter more than `reach` either side of the one being read.

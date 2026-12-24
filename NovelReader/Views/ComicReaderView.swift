@@ -230,41 +230,15 @@ struct ComicReaderView: View {
         .padding(.horizontal, 32)
     }
 
-    /// The same order the book's own catalog screen is in — one book, one direction.
-    private var catalogChapters: [Chapter] {
-        let all = model?.chapters ?? []
-        return env.librarySettings.isCatalogDescending(bookId: book.id, kind: book.kind)
-            ? Array(all.reversed())
-            : all
-    }
-
     private var catalogSheet: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                let lastReadIndex = book.lastReadIndex(in: model?.chapters ?? [])
-                List(catalogChapters) { chapter in
-                    Button {
-                        showCatalog = false
-                        Task { await model?.jump(toChapterAt: chapter.index) }
-                    } label: {
-                        HStack {
-                            let marked = chapter.isMarked(
-                                for: book.kind, lastReadIndex: lastReadIndex
-                            )
-                            ChapterRow(chapter: chapter, isMarked: marked, kind: book.kind)
-                            if chapter.index == model?.currentChapterIndex {
-                                Image(systemName: "chevron.right")
-                                    .font(.caption).foregroundStyle(.tint)
-                            }
-                        }
-                    }
-                    .tint(.primary)
-                }
-                .task {
-                    guard let model, model.chapters.indices.contains(model.currentChapterIndex)
-                    else { return }
-                    proxy.scrollTo(model.chapters[model.currentChapterIndex].id, anchor: .center)
-                }
+            ChapterCatalogList(
+                book: book, chapters: model?.chapters ?? [], currentIndex: model?.currentChapterIndex
+            ) { chapter in
+                showCatalog = false
+                Task { await model?.jump(toChapterAt: chapter.index) }
+            } onDelete: { chapter in
+                Task { await model?.deleteDownload(of: chapter) }
             }
             .navigationTitle("reader.catalog")
             .navigationBarTitleDisplayMode(.inline)

@@ -372,9 +372,7 @@ fun Cell(
     onDelete: (() -> Unit)? = null,
     /** Asked before [onDelete] runs, for a delete nothing can undo. */
     deleteConfirmation: String? = null,
-    /** A swipe from the leading edge that acts and springs back, as iOS's leading swipe actions do. */
-    leadingSwipe: SwipeAction? = null,
-    /** Wraps the row inside the card's clip, for a row with a swipe of its own — the shelf's. */
+    /** Wraps the row inside the card's clip, for a row with a swipe of its own — [RowSwipe]. */
     swipe: (@Composable (row: @Composable () -> Unit) -> Unit)? = null,
     chevron: Boolean = onClick != null,
     separatorStart: Dp = RowPadding,
@@ -419,7 +417,7 @@ fun Cell(
         }
         when {
             swipe != null -> swipe(row)
-            onDelete != null || leadingSwipe != null -> SwipeToDelete(onDelete, deleteConfirmation, leadingSwipe, row)
+            onDelete != null -> SwipeToDelete(onDelete, deleteConfirmation, row)
             else -> row()
         }
         if (edge == Edge.TOP || edge == Edge.MIDDLE) {
@@ -431,11 +429,12 @@ fun Cell(
     }
 }
 
-class SwipeAction(val label: String, val icon: ImageVector, val color: Color, val act: () -> Unit)
+/** [leaves]: the row goes with it, so it is sent off the edge before [act]. */
+class SwipeAction(val label: String, val icon: ImageVector, val color: Color, val leaves: Boolean = false, val act: () -> Unit)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SwipeToDelete(onDelete: (() -> Unit)?, confirmation: String?, leading: SwipeAction?, content: @Composable () -> Unit) {
+private fun SwipeToDelete(onDelete: () -> Unit, confirmation: String?, content: @Composable () -> Unit) {
     val p = LocalPalette.current
     // Not saveable, unlike rememberSwipeToDismissBoxState: a lazy list keeps a removed row's saved
     // state under its key, so a subscription deleted by a swipe and added again came back
@@ -444,9 +443,7 @@ private fun SwipeToDelete(onDelete: (() -> Unit)?, confirmation: String?, leadin
     val state = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, threshold) }
     val scope = rememberCoroutineScope()
     var asking by remember { mutableStateOf(false) }
-    // One answer per swipe. An action recomposes the row, and material3 hands the still-dismissed
-    // state to the new onDismiss: unguarded, mark-read and mark-unread chased each other every
-    // frame, each restarting the reset that would have ended it.
+    // One answer per swipe: a row that recomposes while dismissed is handed to the new onDismiss again.
     var handled by remember { mutableStateOf(false) }
     fun settle() = scope.launch {
         state.reset()
@@ -458,7 +455,7 @@ private fun SwipeToDelete(onDelete: (() -> Unit)?, confirmation: String?, leadin
             confirmation, "刪除",
             onAction = {
                 asking = false
-                onDelete?.invoke()
+                onDelete()
             },
             onDismiss = {
                 asking = false
@@ -468,28 +465,14 @@ private fun SwipeToDelete(onDelete: (() -> Unit)?, confirmation: String?, leadin
     }
     SwipeToDismissBox(
         state = state,
-        enableDismissFromStartToEnd = leading != null,
-        enableDismissFromEndToStart = onDelete != null,
+        enableDismissFromStartToEnd = false,
         onDismiss = {
             if (!handled) {
                 handled = true
-                if (it == SwipeToDismissBoxValue.EndToStart) {
-                    if (confirmation != null) asking = true else onDelete?.invoke()
-                } else if (it == SwipeToDismissBoxValue.StartToEnd && leading != null) {
-                    // The row stays: the action changes it, it does not take it away.
-                    leading.act()
-                    settle()
-                }
+                if (confirmation != null) asking = true else onDelete()
             }
         },
         backgroundContent = {
-            if (leading != null && state.dismissDirection == SwipeToDismissBoxValue.StartToEnd) Row(
-                Modifier.fillMaxSize().background(leading.color).padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.Start,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(leading.icon, leading.label, tint = Color.White)
-            }
             // Drawn only mid-swipe: at rest it would fringe the card's anti-aliased corners red.
             if (state.dismissDirection == SwipeToDismissBoxValue.EndToStart) Row(
                 Modifier.fillMaxSize().background(p.red).padding(horizontal = 24.dp),

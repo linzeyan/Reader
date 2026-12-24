@@ -258,6 +258,14 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
 
     fun indexOf(chapter: Chapter) = chapters.indexOfFirst { it.id == chapter.id }
 
+    /** What is on screen stays: its text is already here, and only the next visit has to fetch it. */
+    fun deleteDownload(chapter: Chapter) {
+        scope.launch {
+            app.deleteDownloads(listOf(chapter))
+            chapters = chapters.map { if (it.id == chapter.id) it.copy(downloadedAt = null) else it }
+        }
+    }
+
     val isFeed = book?.kind == SiteRule.Kind.FEED
 
     /**
@@ -1151,6 +1159,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
                 chrome = false
                 current?.let { jump(Landing(it, paragraph, 0)) }
             },
+            onDelete = ::deleteDownload,
             onDismiss = { showCatalog = false },
         ) {
             showCatalog = false
@@ -1432,6 +1441,7 @@ fun CatalogSheet(
     /** The article's headings — paragraph, level, text; empty for everything but an article that has some. */
     outline: List<Triple<Int, Int, String>>,
     onOutline: (Int) -> Unit,
+    onDelete: (Chapter) -> Unit,
     onDismiss: () -> Unit,
     onPick: (Chapter) -> Unit,
 ) {
@@ -1439,6 +1449,7 @@ fun CatalogSheet(
     val ordered = if (descending) chapters.asReversed() else chapters
     val lastReadIndex = book?.lastReadIndex(chapters)
     val state = rememberLazyListState(max(0, ordered.indexOfFirst { it.id == current?.id } - 5))
+    val swiped = rememberSwipedRow(state)
     var showOutline by remember { mutableStateOf(outline.isNotEmpty()) }
     var previewing by remember { mutableStateOf<Chapter?>(null) }
     Sheet(onDismiss) {
@@ -1465,9 +1476,9 @@ fun CatalogSheet(
             group(ordered, key = { it.id }) { chapter, edge ->
                 Cell(
                     edge,
-                    onClick = { onPick(chapter) },
-                    onLongClick = if (book != null && book.kind != SiteRule.Kind.COMIC) ({ previewing = chapter }) else null,
-                    leadingSwipe = copyLinkSwipe(chapter),
+                    onClick = { swiped.unless { onPick(chapter) } },
+                    onLongClick = { swiped.unless { previewing = chapter } },
+                    swipe = { row -> ChapterSwipe(book, chapter, swiped, onDelete, content = row) },
                     chevron = false,
                 ) {
                     ChapterTitle(chapter, book != null && chapter.isMarked(book.kind, lastReadIndex), Modifier.weight(1f))

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -32,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -149,6 +152,11 @@ fun BookScreen(bookId: String) {
     val downloaded = chapters?.count { it.downloadedAt != null } ?: 0
     val unread = if (feed) chapters?.count { it.readAt == null } ?: 0 else 0
     var previewing by remember { mutableStateOf<Chapter?>(null) }
+    val listState = rememberLazyListState()
+    val swiped = rememberSwipedRow(listState)
+    fun deleteDownload(chapter: Chapter) {
+        scope.launch { app.deleteDownloads(listOf(chapter)) }
+    }
     // Kept while the reader is on top, as the iOS screen underneath keeps it: back from a result, the
     // list is still the one that was searched.
     var query by rememberSaveable { mutableStateOf("") }
@@ -165,6 +173,7 @@ fun BookScreen(bookId: String) {
         ListScreen(
             b.shownName,
             onBack = nav::pop,
+            state = listState,
             actions = {
                 if (rule != null || feed) {
                     if (refreshing) {
@@ -327,15 +336,21 @@ fun BookScreen(bookId: String) {
                             val isUnread = chapter.readAt == null
                             Cell(
                                 edge,
-                                onClick = { nav.push(Route.Reader(b.id, chapter.siteChapterId)) },
-                                onLongClick = { previewing = chapter },
-                                // No confirmation: it is undone the same way, a row at a time.
-                                leadingSwipe = SwipeAction(
-                                    if (isUnread) "標為已讀" else "標為未讀",
-                                    if (isUnread) Symbols.EnvelopeOpen else Symbols.Envelope,
-                                    if (isUnread) p.blue else androidx.compose.ui.graphics.Color(0xFF8E8E93),
-                                ) {
-                                    scope.launch { app.library.setArticlesRead(listOf(chapter.id), if (isUnread) System.currentTimeMillis() else null) }
+                                onClick = { swiped.unless { nav.push(Route.Reader(b.id, chapter.siteChapterId)) } },
+                                onLongClick = { swiped.unless { previewing = chapter } },
+                                swipe = { row ->
+                                    ChapterSwipe(
+                                        b, chapter, swiped, onDelete = ::deleteDownload,
+                                        // First, so a full swipe runs it. No confirmation: it is undone the same way, a row at a time.
+                                        first = SwipeAction(
+                                            if (isUnread) "標為已讀" else "標為未讀",
+                                            if (isUnread) Symbols.EnvelopeOpen else Symbols.Envelope,
+                                            if (isUnread) p.blue else Color(0xFF8E8E93),
+                                        ) {
+                                            scope.launch { app.library.setArticlesRead(listOf(chapter.id), if (isUnread) System.currentTimeMillis() else null) }
+                                        },
+                                        content = row,
+                                    )
                                 },
                             ) {
                                 ArticleTitle(chapter, Modifier.weight(1f))
@@ -343,9 +358,9 @@ fun BookScreen(bookId: String) {
                         } else {
                             Cell(
                                 edge,
-                                onClick = { nav.push(Route.Reader(b.id, chapter.siteChapterId)) },
-                                onLongClick = if (b.kind != SiteRule.Kind.COMIC) ({ previewing = chapter }) else null,
-                                leadingSwipe = copyLinkSwipe(chapter),
+                                onClick = { swiped.unless { nav.push(Route.Reader(b.id, chapter.siteChapterId)) } },
+                                onLongClick = { swiped.unless { previewing = chapter } },
+                                swipe = { row -> ChapterSwipe(b, chapter, swiped, onDelete = ::deleteDownload, content = row) },
                             ) {
                                 ChapterTitle(chapter, chapter.isMarked(b.kind, lastReadIndex), Modifier.weight(1f))
                             }
@@ -385,13 +400,55 @@ fun BookScreen(bookId: String) {
     }
 }
 
-/** Only where the chapter has a page of its own: a swipe that copied nothing is worse than none. */
+/** Which catalog row a swipe left open: one at a time, shut by a scroll or by the next tap, which does nothing else. */
+class SwipedRow {
+    var id by mutableStateOf<String?>(null)
+
+    fun unless(action: () -> Unit) {
+        if (id != null) id = null else action()
+    }
+}
+
 @Composable
-fun copyLinkSwipe(chapter: Chapter): SwipeAction? {
-    if (!FeedService.isWeb(chapter.url)) return null
+fun rememberSwipedRow(list: LazyListState): SwipedRow {
+    val swiped = remember { SwipedRow() }
+    LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { if (it) swiped.id = null } }
+    return swiped
+}
+
+/**
+ * The swipes of a catalog row, in one place so that no kind of book goes without one: right copies the
+ * chapter's link, after [first], and left deletes its download. A side with nothing to do does not open:
+ * the link needs a page to point at, and an imported book's text has no other copy to be fetched from.
+ */
+@Composable
+fun ChapterSwipe(
+    book: Book?, chapter: Chapter, swiped: SwipedRow, onDelete: (Chapter) -> Unit, first: SwipeAction? = null,
+    content: @Composable () -> Unit,
+) {
+    val p = LocalPalette.current
     val clipboard = LocalClipboardManager.current
-    val indigo = if (LocalPalette.current.dark) Color(0xFF5E5CE6) else Color(0xFF5856D6)
-    return SwipeAction("拷貝連結", Symbols.Link, indigo) { clipboard.setText(AnnotatedString(chapter.url)) }
+    val indigo = Color(if (p.dark) 0xFF5E5CE6 else 0xFF5856D6)
+    RowSwipe(
+        open = swiped.id == chapter.id,
+        onOpen = { swiped.id = if (it) chapter.id else null },
+        leading = listOfNotNull(
+            first,
+            if (FeedService.isWeb(chapter.url)) {
+                SwipeAction("拷貝連結", Symbols.Link, indigo) { clipboard.setText(AnnotatedString(chapter.url)) }
+            } else {
+                null
+            },
+        ),
+        trailing = if (book != null && !book.isLocal && chapter.downloadedAt != null) {
+            listOf(SwipeAction("刪除下載", Symbols.Trash, p.red) { onDelete(chapter) })
+        } else {
+            emptyList()
+        },
+        // A feed does not send an article's text twice.
+        fullTrailing = book?.kind != SiteRule.Kind.FEED,
+        content = content,
+    )
 }
 
 @Composable

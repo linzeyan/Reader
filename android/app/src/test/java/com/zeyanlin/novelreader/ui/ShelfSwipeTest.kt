@@ -4,8 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ShelfSwipeTest {
-    private fun rest(offset: Float, velocity: Float = 0f, lead: Float? = 160f) =
-        swipeRest(offset, velocity, reveal = 160f, width = 400f, lead = lead, fling = 125f)
+    private fun rest(offset: Float, velocity: Float = 0f, lead: Float? = 160f, reveal: Float? = 160f) =
+        swipeRest(offset, velocity, reveal = reveal, width = 400f, lead = lead, fling = 125f)
 
     // As iOS's trailing swipe settles: the buttons stay out past half their width, a flick opens or shuts
     // them, and only a drag most of the way across deletes — a fast flick never does.
@@ -41,5 +41,15 @@ class ShelfSwipeTest {
     fun aRowWithNoLeadingActionDoesNothingDraggedRight() {
         assertEquals(SwipeRest.CLOSED, rest(200f, lead = null))
         assertEquals(SwipeRest.CLOSED, rest(20f, velocity = 500f, lead = null))
+    }
+
+    // A chapter that was never downloaded has nothing to delete: a row left open on no buttons would only
+    // swallow the next tap.
+    @Test
+    fun aRowWithNoTrailingActionDoesNothingDraggedLeft() {
+        assertEquals(SwipeRest.CLOSED, rest(-200f, reveal = null))
+        assertEquals(SwipeRest.CLOSED, rest(-390f, reveal = null))
+        assertEquals(SwipeRest.CLOSED, rest(-20f, velocity = -500f, reveal = null))
+        assertEquals(SwipeRest.LEAD_OPEN, rest(90f, reveal = null))
     }
 }

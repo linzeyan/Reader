@@ -65,6 +65,51 @@ final class ComicOfflineReadingTests: XCTestCase {
         XCTAssertEqual(try opened.imageURLs.map { try Data(contentsOf: $0) }, pages)
     }
 
+    /// Deleting the chapter on screen must not leave its pages pointing at files that are
+    /// gone, nor move the reader: it is opened again, from wherever it can be.
+    func testDeletingTheChapterBeingReadOpensItAgainAtTheSamePage() async throws {
+        try env.downloads.save(
+            pages: (0..<3).map { Data("page \($0)".utf8) }, book: book, siteChapterId: siteChapterId
+        )
+        let model = ComicReaderModel(book: book, env: env)
+        await model.start(at: ReadingPosition(
+            siteChapterId: siteChapterId, anchor: TextAnchor(paragraph: 2, characterOffset: 0)
+        ))
+        XCTAssertEqual(model.loaded.count, 1)
+
+        await model.deleteDownload(of: model.chapters[0])
+
+        XCTAssertFalse(try XCTUnwrap(env.repo.chapters(bookId: book.id).first).isDownloaded)
+        XCTAssertFalse(model.chapters[0].isDownloaded, "the catalog on screen should say so too")
+        XCTAssertTrue(model.loaded.isEmpty, "no page may still point at a deleted file")
+        XCTAssertEqual(model.currentPage, 2)
+        // No rule in this test, so opening it again can only report that.
+        XCTAssertEqual(model.error, String(localized: "book.missingRule"))
+    }
+
+    /// One either side of the reader goes without disturbing the page being read.
+    func testDeletingANeighbourLeavesTheChapterBeingReadAlone() async throws {
+        try env.repo.replaceCatalog(bookId: book.id, entries: [
+            (siteChapterId: siteChapterId, title: "第1話", url: "https://comic.test/1"),
+            (siteChapterId: "c2", title: "第2話", url: "https://comic.test/2"),
+        ])
+        for id in [siteChapterId, "c2"] {
+            try env.downloads.save(pages: [Data(id.utf8)], book: book, siteChapterId: id)
+        }
+        let model = ComicReaderModel(book: book, env: env)
+        await model.start(at: .chapterStart(siteChapterId))
+        await model.loadNext()
+        XCTAssertEqual(model.loaded.map(\.chapter.siteChapterId), [siteChapterId, "c2"])
+
+        await model.deleteDownload(of: model.chapters[1])
+
+        XCTAssertEqual(model.loaded.map(\.chapter.siteChapterId), [siteChapterId])
+        XCTAssertNil(model.error)
+        let opened = try XCTUnwrap(model.loaded.first?.imageURLs.first)
+        XCTAssertEqual(try Data(contentsOf: opened), Data(siteChapterId.utf8))
+        XCTAssertEqual(model.chapters.map(\.isDownloaded), [true, false])
+    }
+
     /// The disk decides, not the flag. A row can outlive its files — the storage screen
     /// clears flags before it removes anything, and a crash in between leaves exactly
     /// this — and a chapter of no pages is not something to open. It reads as absent, so

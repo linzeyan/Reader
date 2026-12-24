@@ -61,7 +61,8 @@ struct ComicScrollingPages: UIViewRepresentable {
     /// the switch, so the owner is who has to be told it went off.
     let onAutoScrollEnded: () -> Void
     /// Where this renderer says what it did. Off for everyone who did not ask for it.
-    let trace: TraceLog
+    /// Nil for the catalog's preview, whose pages would otherwise answer for the reader's.
+    let trace: TraceLog?
 
     func makeUIView(context: Context) -> ComicScrollView {
         let view = ComicScrollView()
@@ -143,11 +144,11 @@ final class ComicScrollCoordinator {
         return driver
     }()
 
-    init(trace: TraceLog) {
+    init(trace: TraceLog?) {
         // Under a name of its own, so a trace can say which reader the page was moving in.
         // The two drivers are the same type and the comic one is the one with a second way
         // to stand still — a magnified page has less room to travel through.
-        trace.watch("autoComic") { [weak self] in self?.autoScroll.traceFields() }
+        trace?.watch("autoComic") { [weak self] in self?.autoScroll.traceFields() }
     }
 
     // MARK: - Updating

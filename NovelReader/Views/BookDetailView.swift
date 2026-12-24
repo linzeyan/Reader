@@ -334,10 +334,8 @@ struct BookDetailView: View {
 
     /// One row of the catalog.
     ///
-    /// The swipe is on the leading edge: the trailing one is where the system puts
-    /// destructive actions and where every other list in this app puts delete. Only a
-    /// subscription has a read toggle — "read" is not a fact a novel chapter carries, see
-    /// `Chapter.readAt`.
+    /// Only a subscription has a read toggle — "read" is not a fact a novel chapter
+    /// carries, see `Chapter.readAt`.
     private func catalogRow(_ chapter: Chapter, isMarked: Bool) -> some View {
         // `book`, the value this screen was pushed with, and not `current`: nothing the
         // row reads off it — identity, kind, name — can change on this screen, and the
@@ -351,7 +349,7 @@ struct BookDetailView: View {
         // one took 680ms as links, 270ms bare. A selectable List measured the same as the
         // gesture, but inside one the "continue reading" link above could no longer be
         // backed out of: on iOS 27 the reader it pushed would not pop.
-        let row = HStack {
+        HStack {
             ChapterRow(chapter: chapter, isMarked: isMarked, kind: book.kind)
             // The chevron a link would have drawn.
             Image(systemName: "chevron.right")
@@ -361,27 +359,22 @@ struct BookDetailView: View {
         // The whole row, not only the text and the chevron.
         .contentShape(Rectangle())
         .onTapGesture { open(chapter) }
-        .previewsChapter(chapter, of: book, in: $previewing)
-        // What the button used to say about the row, for VoiceOver.
-        .accessibilityAddTraits(.isButton)
-        return row
-            .swipeActions(edge: .leading) {
-                if book.kind == .feed {
-                    Button {
-                        toggleRead(chapter)
-                    } label: {
-                        Label(
-                            chapter.isUnread ? "chapter.markRead" : "chapter.markUnread",
-                            systemImage: chapter.isUnread ? "envelope.open" : "envelope.badge"
-                        )
-                    }
-                    .tint(chapter.isUnread ? .blue : .gray)
-                    .accessibilityIdentifier("chapter.toggleRead")
+        .catalogActions(
+            chapter, of: book, previewing: $previewing, onDelete: { deleteDownload(of: $0) }
+        ) {
+            if book.kind == .feed {
+                Button {
+                    toggleRead(chapter)
+                } label: {
+                    Label(
+                        chapter.isUnread ? "chapter.markRead" : "chapter.markUnread",
+                        systemImage: chapter.isUnread ? "envelope.open" : "envelope.badge"
+                    )
                 }
-                // Second for a feed, so a full swipe still runs the read toggle: the system
-                // fires the *first* button of an edge.
-                if let link = chapter.webURL { CopyChapterLinkButton(link: link) }
+                .tint(chapter.isUnread ? .blue : .gray)
+                .accessibilityIdentifier("chapter.toggleRead")
             }
+        }
     }
 
     private func open(_ chapter: Chapter) {
@@ -399,6 +392,13 @@ struct BookDetailView: View {
         else { return }
         guard let at = chapters.firstIndex(where: { $0.id == chapter.id }) else { return }
         chapters[at].readAt = read ? Date() : nil
+    }
+
+    private func deleteDownload(of chapter: Chapter) {
+        guard env.deleteDownload(of: chapter, in: book),
+              let at = chapters.firstIndex(where: { $0.id == chapter.id })
+        else { return }
+        chapters[at].downloadedAt = nil
     }
 
     /// Marks the whole subscription read.

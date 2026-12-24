@@ -43,7 +43,7 @@ import kotlin.math.roundToInt
  */
 class FeedService(private val context: Context, private val library: LibraryDao) {
     /** An article the feed listed with no readable body. Thrown at opening, the only moment it matters. */
-    class EmptyArticle : Exception("這篇沒有內文——訂閱源只給了標題和連結。")
+    class EmptyArticle : Exception("這篇的內文不在裝置上：訂閱源只給了標題和連結，或是下載已刪除。")
 
     /**
      * The address led to no feed: a plain request was refused, or found a page that neither is a feed

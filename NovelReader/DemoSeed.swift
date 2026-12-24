@@ -22,6 +22,10 @@ enum DemoSeed {
     /// store listing, and a fourth shelf row would change every one of them.
     nonisolated static let stressArgument = "-NovelReaderDemoStress"
 
+    /// Adds a subscription, for the walks that check a row does the same on all three
+    /// shelves. Its own argument for `stressArgument`'s reason.
+    nonisolated static let feedArgument = "-NovelReaderDemoFeed"
+
     nonisolated static var isRequested: Bool {
         ProcessInfo.processInfo.arguments.contains(launchArgument)
     }
@@ -61,6 +65,7 @@ enum DemoSeed {
             if repeats > 0 { stress.paragraphRepeats = repeats }
             seed(stress, into: env)
         }
+        if ProcessInfo.processInfo.arguments.contains(feedArgument) { seedFeed(into: env) }
         env.reloadLibrary()
     }
 
@@ -218,6 +223,36 @@ enum DemoSeed {
                 )
             }
         }
+    }
+
+    private static func seedFeed(into env: AppEnvironment) {
+        let site = "https://blog.example.com"
+        guard let book = try? env.repo.bookmark(
+            siteId: Book.feedSiteId, siteBookId: "\(site)/feed.xml", kind: .feed, title: "渡口札記"
+        ) else { return }
+        let titles = ["潮汐表", "一張舊照片", "修船的人"]
+        _ = try? env.repo.mergeCatalog(
+            bookId: book.id,
+            entries: titles.enumerated().map { index, title in
+                (siteChapterId: "\(index + 1)", title: title, url: "\(site)/\(index + 1)",
+                 publishedAt: Date(timeIntervalSinceNow: Double(index - titles.count) * 86_400))
+            }
+        )
+        let picture = ArticleBlock(
+            kind: .image, runs: [],
+            image: ImageRef(source: "\(site)/1.jpg", file: "1.jpg", width: 900, height: 1350)
+        )
+        for index in titles.indices {
+            let id = "\(index + 1)"
+            try? env.downloads.write(
+                image: DemoArt.comicPage(chapter: index, page: 0, of: 1), named: "1.jpg",
+                book: book, siteChapterId: id
+            )
+            // The second is a picture and nothing else.
+            let text = index == 1 ? [] : paragraphs(chapter: index + 1).map(ArticleBlock.paragraph)
+            try? env.downloads.save(blocks: [picture] + text, book: book, siteChapterId: id)
+        }
+        try? env.repo.updateProgress(bookId: book.id, position: .chapterStart("1"), fraction: 0)
     }
 
     private static func chapterTitle(_ demo: DemoBook, chapter: Int) -> String {

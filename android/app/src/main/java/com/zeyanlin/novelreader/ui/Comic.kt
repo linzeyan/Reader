@@ -255,7 +255,7 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
         scope.launch {
             try {
                 val chapter = load(b, next)
-                if (loaded.none { it.chapter.id == next.id }) loaded.add(chapter)
+                if (loaded.lastOrNull() === last) loaded.add(chapter)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -281,9 +281,26 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
                 throw e
             } catch (e: Exception) {
                 null
-            }?.let { loaded.add(0, it) }
+            }?.let { if (loaded.firstOrNull() === first) loaded.add(0, it) }
             loadingPrevious = false
             pulledAtTop = false
+        }
+    }
+
+    /**
+     * The reader stays on their page: a chapter on screen whose files went is opened again, from the
+     * site, and one merely loaded either side is let go to be asked for when it is reached.
+     */
+    fun deleteDownload(chapter: Chapter) {
+        scope.launch {
+            app.deleteDownloads(listOf(chapter))
+            val stripped = chapter.copy(downloadedAt = null)
+            chapters = chapters.map { if (it.id == chapter.id) stripped else it }
+            val here = place?.let { ComicLanding(it.chapter, it.page) } ?: landing ?: return@launch
+            when {
+                here.chapter.id == chapter.id -> jump(ComicLanding(stripped, here.page))
+                loaded.any { it.chapter.id == chapter.id } -> loaded.removeAll { it.chapter.id != here.chapter.id }
+            }
         }
     }
 
@@ -588,7 +605,7 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
     if (showCatalog) {
         CatalogSheet(
             book, chapters, place?.chapter ?: landing?.chapter, isDescending(app.prefs, bookId, false), "目錄",
-            outline = emptyList(), onOutline = {}, onDismiss = { showCatalog = false },
+            outline = emptyList(), onOutline = {}, onDelete = ::deleteDownload, onDismiss = { showCatalog = false },
         ) {
             showCatalog = false
             chrome = false
@@ -606,7 +623,7 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
  * that failed says which page and why — a chapter of fifty pages fails one page at a time.
  */
 @Composable
-private fun ComicPageView(page: ComicPages.Page, referer: String, ratios: HashMap<File, Float>, modifier: Modifier) {
+internal fun ComicPageView(page: ComicPages.Page, referer: String, ratios: HashMap<File, Float>, modifier: Modifier) {
     val app = app()
     val p = LocalPalette.current
     BoxWithConstraints(modifier.fillMaxWidth()) {

@@ -845,6 +845,18 @@ final class AppEnvironment {
         if purged > 0 { reloadLibrary() }
     }
 
+    /// Deletes one chapter's download. False when it is still there, which has been reported.
+    func deleteDownload(of chapter: Chapter, in book: Book) -> Bool {
+        do {
+            try downloads.delete(.chapter(book: book, siteChapterId: chapter.siteChapterId))
+        } catch {
+            report(error)
+            return false
+        }
+        reclaimDeletedDownloads()
+        return true
+    }
+
     /// Hands back the space of what was just deleted — see `DownloadStore.reclaimDeleted`.
     func reclaimDeletedDownloads() {
         let downloads = self.downloads

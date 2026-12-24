@@ -1730,6 +1730,30 @@
         }
       }
     },
+    "chapter.deleteDownload" : {
+      "comment" : "Swipe action on a downloaded chapter in a catalog: deletes this one chapter's download.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Download"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除下载"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除下載"
+          }
+        }
+      }
+    },
     "chapter.markRead" : {
       "comment" : "Swipe action on an article row: marks that one article read.",
       "extractionState" : "manual",
@@ -1803,7 +1827,7 @@
       }
     },
     "chapter.preview" : {
-      "comment" : "VoiceOver action on a catalog row: shows the chapter's text in a sheet without opening the reader.",
+      "comment" : "VoiceOver action on a catalog row: shows the chapter in a sheet without opening the reader.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -3640,25 +3664,25 @@
       }
     },
     "feed.error.emptyArticle" : {
-      "comment" : "Opening an article the feed listed but published no body for.",
+      "comment" : "Opening an article whose body is not on the device: the feed published none, or its download was deleted.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This article has no text: the feed published only a headline and a link."
+            "value" : "This article’s text isn’t on this device: the feed published only a headline and a link, or its download was deleted."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这篇没有正文——订阅源只给了标题和链接。"
+            "value" : "这篇的正文不在设备上：订阅源只给了标题和链接，或是下载已删除。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "這篇沒有內文——訂閱源只給了標題和連結。"
+            "value" : "這篇的內文不在裝置上：訂閱源只給了標題和連結，或是下載已刪除。"
           }
         }
       }
