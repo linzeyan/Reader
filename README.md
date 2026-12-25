@@ -38,6 +38,12 @@ make help         # 全部目標
 
 ---
 
+## 贊助
+
+贊助完全自願，不會解鎖任何功能。除了 Ko-fi，也可以用 [USDT 或 BTC](https://linzeyan.github.io/zh-tw/support/)。
+
+<a href="https://ko-fi.com/C7A32D2NFU"><img height="36" src="https://storage.ko-fi.com/cdn/kofi6.png?v=6" alt="Buy Me a Coffee at ko-fi.com"></a>
+
 ## English
 
 **書房 (Shufang)** is an iPhone/iPad reader where you decide the sources: web novels, comics and feeds on one shelf, downloaded for offline reading. The app ships with no sites built in — paste the URL of a book page and it works out the site's structure itself. TXT (UTF-8/Big5/GB18030, auto-chaptered) and EPUB import and export; comics as ZIP; RSS, Atom and JSON Feed with OPML import. No account, no ads, no analytics, no server: sources, shelves and reading progress sync through your own iCloud. See [PRIVACY.md](PRIVACY.md).
