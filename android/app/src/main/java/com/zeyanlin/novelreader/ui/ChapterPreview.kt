@@ -17,14 +17,19 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,7 +47,7 @@ import kotlinx.coroutines.CancellationException
 import java.io.File
 
 private sealed interface Preview {
-    class Prose(val text: String) : Preview
+    class Prose(val pieces: List<String>) : Preview
 
     /** Each block a stored picture or its text. */
     class Illustrated(val blocks: List<Pair<Picture?, String>>) : Preview
@@ -72,8 +77,9 @@ private suspend fun App.preview(book: Book, chapter: Chapter): Preview {
         }
         if (blocks.any { it.first != null }) return Preview.Illustrated(blocks.filter { it.first != null || it.second.isNotBlank() })
     }
-    val text = paragraphs(book, chapter).joinToString("\n")
-    return if (text.isBlank()) Preview.Failed(EMPTY) else Preview.Prose(ChineseText.rendered(text, script))
+    val paragraphs = paragraphs(book, chapter)
+    if (paragraphs.all { it.isBlank() }) return Preview.Failed(EMPTY)
+    return Preview.Prose(paragraphs.chunked(100) { it.joinToString("\n") })
 }
 
 /** A long press on a catalog row: the whole chapter, whatever it is made of, read without moving the reading position. */
@@ -112,10 +118,27 @@ private fun PreviewDialog(book: Book, chapter: Chapter, background: Color, onDis
             Box(Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(min = 120.dp), contentAlignment = Alignment.TopStart) {
                 when (val shown = preview) {
                     is Preview.Prose -> SelectionContainer {
-                        Text(
-                            shown.text, style = prose, color = p.label,
-                            modifier = Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
-                        )
+                        var laidOut by remember { mutableIntStateOf(1) }
+                        LaunchedEffect(shown) {
+                            while (laidOut < shown.pieces.size) {
+                                withFrameNanos {}
+                                laidOut++
+                            }
+                        }
+                        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
+                            shown.pieces.take(laidOut).forEachIndexed { index, piece ->
+                                Text(
+                                    remember(piece, script) { ChineseText.rendered(piece, script) },
+                                    style = prose.copy(
+                                        lineHeightStyle = LineHeightStyle(
+                                            LineHeightStyle.Alignment.Proportional,
+                                            if (index == 0) LineHeightStyle.Trim.FirstLineTop else LineHeightStyle.Trim.None,
+                                        ),
+                                    ),
+                                    color = p.label, modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
                     is Preview.Illustrated -> LazyColumn(
                         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),

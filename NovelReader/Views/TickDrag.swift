@@ -43,6 +43,9 @@ final class TickDrag: NSObject, UIGestureRecognizerDelegate {
     }()
     private var link: CADisplayLink?
     private var lastTick: CFTimeInterval = 0
+    private var lastMove: CFTimeInterval = 0
+    private var lastWrite: CFTimeInterval = 0
+    private var isWritten = true
     private var row = 0
     private var startY: CGFloat = 0
 
@@ -104,7 +107,7 @@ final class TickDrag: NSObject, UIGestureRecognizerDelegate {
             guard rows.indices.contains(row) else { return }
             let run = TickRun(rows: rows, start: row, selection: selection.wrappedValue)
             self.run = run
-            selection.wrappedValue = run.selection(through: row)
+            write()
             follow()
             lastTick = CACurrentMediaTime()
             link = CADisplayLink(target: self, selector: #selector(tick(_:)))
@@ -114,7 +117,10 @@ final class TickDrag: NSObject, UIGestureRecognizerDelegate {
         case .ended, .cancelled, .failed:
             link?.invalidate()
             link = nil
-            if let run, run.rows.indices.contains(row) { ended(run.rows[row], run.ticks) }
+            if let run, run.rows.indices.contains(row) {
+                if !isWritten { write() }
+                ended(run.rows[row], run.ticks)
+            }
             run = nil
         default:
             break
@@ -127,6 +133,7 @@ final class TickDrag: NSObject, UIGestureRecognizerDelegate {
         let now = CACurrentMediaTime()
         let elapsed = min(now - lastTick, 0.1)
         lastTick = now
+        if !isWritten, now - lastMove > 0.1 || now - lastWrite > 1 { write() }
         guard let list else { return }
         let speed = scrollSpeed(in: list)
         guard speed != 0 else { return }
@@ -150,8 +157,27 @@ final class TickDrag: NSObject, UIGestureRecognizerDelegate {
 
     private func follow() {
         guard let list, let run, let under = rowUnderFinger(in: list), under != row else { return }
+        let selection = run.selection(through: under)
+        let section = list.numberOfSections - 1
+        let count = min(run.rows.count, list.numberOfItems(inSection: section))
+        for item in min(row, under)...max(row, under) where item < count {
+            let path = IndexPath(item: item, section: section)
+            if selection.contains(run.rows[item]) {
+                list.selectItem(at: path, animated: false, scrollPosition: [])
+            } else {
+                list.deselectItem(at: path, animated: false)
+            }
+        }
         row = under
-        selection.wrappedValue = run.selection(through: under)
+        lastMove = CACurrentMediaTime()
+        isWritten = false
+    }
+
+    private func write() {
+        guard let run else { return }
+        selection.wrappedValue = run.selection(through: row)
+        lastWrite = CACurrentMediaTime()
+        isWritten = true
     }
 
     private func rowUnderFinger(in list: UICollectionView) -> Int? {

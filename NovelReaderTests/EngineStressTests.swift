@@ -296,6 +296,33 @@ final class EngineStressTests: XCTestCase {
         try repo.updateProgress(bookId: book.id, position: .chapterStart("a0"))
     }
 
+    /// The five-thousand-chapter catalog as a book being read halfway in, with two hundred of
+    /// its chapters on the device and the first of them three hundred thousand characters long.
+    func test18NetworkNovel() throws {
+        let book = try XCTUnwrap(repo.allBooks().first { $0.title == "五千章" })
+        let chapters = try repo.chapters(bookId: book.id)
+        for chapter in chapters[2_400..<2_600] {
+            let count = chapter.index == 2_400 ? 6_000 : 40
+            try downloads.save(
+                paragraphs: (0..<count).map(sentence), book: book, siteChapterId: chapter.siteChapterId
+            )
+        }
+        try repo.updateProgress(bookId: book.id, position: .chapterStart(chapters[2_500].siteChapterId))
+        _ = try SiteStore.makeShared().importRule(data: Data("""
+        {
+          "id": "site0.example", "name": "site0", "host": "site0.example", "kind": "novel",
+          "urls": {
+            "book": "https://site0.example/b/{bookId}", "catalog": "https://site0.example/b/{bookId}/",
+            "chapter": "https://site0.example/c/{chapterId}"
+          },
+          "idPatterns": { "bookId": "/b/([a-z0-9]+)", "chapterId": "/c/([0-9x]+)" },
+          "book": { "title": { "selector": "h1" } },
+          "catalog": { "container": "#catalog", "linkSelector": "a", "order": "ascending" },
+          "chapter": { "titleSelectors": ["h1"], "contentSelectors": ["#content"], "stripSelectors": [] }
+        }
+        """.utf8))
+    }
+
     // MARK: - Parsing
 
     func test10Feeds() throws {

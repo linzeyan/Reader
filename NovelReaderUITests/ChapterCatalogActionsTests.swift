@@ -57,7 +57,7 @@ final class ChapterCatalogActionsTests: XCTestCase {
             let search = app.searchFields.firstMatch
             XCTAssertTrue(search.waitForExistence(timeout: 5))
             search.tap()
-            search.typeText("舊碼頭")
+            search.typeText("舊碼頭\n")
         }
         let row = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label BEGINSWITH %@", "第2章　舊碼頭")).firstMatch
