@@ -242,16 +242,13 @@ struct ReadingAppearanceSections: View {
         }
 
         Section {
-            // Text only: a comic glides, and the paginated reader has nothing but pages.
-            if subject != .comic {
-                Picker("reader.settings.autoAdvance", selection: $settings.autoAdvance) {
-                    ForEach(ReaderSettings.AutoAdvance.allCases) { advance in
-                        Text(advance.nameKey).tag(advance)
-                    }
+            Picker("reader.settings.autoAdvance", selection: $settings.autoAdvance) {
+                ForEach(ReaderSettings.AutoAdvance.allCases) { advance in
+                    Text(advance.nameKey).tag(advance)
                 }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("reader.settings.autoAdvance")
             }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("reader.settings.autoAdvance")
             // What it costs is in the help: with it on, the speed is set over a page that
             // has stopped — see `ReaderSettings.controlsPause`.
             Toggle(isOn: $settings.controlsPause) {

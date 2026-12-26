@@ -1,11 +1,13 @@
 package com.zeyanlin.novelreader.ui
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * A scrolling page that turns itself every so often. The reader asked for a page every so many
@@ -129,6 +131,29 @@ class PageTurnClockTest {
         clock.fireAt(27_000)
         assertEquals("the patience starts over, it is not carried forward", 0, ended)
         assertTrue(clock.isRunning)
+    }
+
+    /** A drag that begins while the page is sliding cancels that slide. The page is still turning itself as far as the reader is concerned. */
+    @Test
+    fun aTurnTheReaderTakesOverIsNotTheEndOfTheClock() {
+        val clock = PageTurnClock({ now }) { throw CancellationException("a drag took the list") }
+        now = 0
+        clock.setInterval(10)
+        now = 10_000
+        clock.fireAt(10_000)
+        assertTrue(clock.isRunning)
+        assertEquals("where they leave it is a page to give the full time to", 20_000L, clock.due())
+    }
+
+    @Test
+    fun theComicsOwnIntervalIsInsideTheRangeTheSliderOffers() {
+        assertTrue(ReaderSettings(MemoryPrefs(), File("unused")).comicTurnSeconds in ReaderSettings.COMIC_TURN_SECONDS)
+    }
+
+    /** A page of a comic can be one panel, taken in at a glance; five seconds of it is waiting. */
+    @Test
+    fun aComicPageCanBeHeldForAsLittleAsTwoSeconds() {
+        assertEquals(2, ReaderSettings.COMIC_TURN_SECONDS.first)
     }
 
     @Test

@@ -142,7 +142,14 @@ class PageTurnClock(private val now: () -> Long, private val turn: suspend () ->
     suspend fun fire(time: Long) {
         val due = due() ?: return
         if (time < due) return
-        if (turn()) {
+        val turned = try {
+            turn()
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            pageArrived()
+            return
+        }
+        if (turned) {
             shownAt = time
             retryAt = null
             stalledSince = null
@@ -174,6 +181,13 @@ class PageTurnClock(private val now: () -> Long, private val turn: suspend () ->
         const val RETRY_MS = 1_000L
         const val POLL_MS = 100L
     }
+}
+
+fun autoAdvanceLabel(moving: Boolean, turnsPages: Boolean) = when {
+    moving && turnsPages -> "停止自動翻頁"
+    turnsPages -> "開始自動翻頁"
+    moving -> "停止自動捲動"
+    else -> "開始自動捲動"
 }
 
 /**

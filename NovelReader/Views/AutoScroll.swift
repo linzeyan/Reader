@@ -39,6 +39,10 @@ struct PageInterval: Equatable {
     /// About what a phone page of Chinese prose takes at the 300–500 characters a minute
     /// it is read at.
     static let standard = PageInterval(seconds: 60)
+
+    static let comicRange: ClosedRange<Double> = 2...120
+
+    static let comic = PageInterval(seconds: 20)
 }
 
 /// How fast a comic moves when nobody is touching it.

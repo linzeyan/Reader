@@ -6647,19 +6647,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The play control on the reader's bar moves the page on its own. While scrolling it can glide or turn a page at a time; pages always turn a page at a time. Set the speed on the strip that appears above the bar."
+            "value" : "The play control on the reader's bar moves the page on its own. While scrolling, and in comics, it can glide or turn a page at a time; pages always turn a page at a time. Set the speed on the strip that appears above the bar."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "工具栏的播放键会让页面自己走。滚动模式可以连续滚动，也可以每隔一段时间翻一页；分页模式一律整页翻页。速度在工具栏上方出现的那条调整。"
+            "value" : "工具栏的播放键会让页面自己走。滚动模式和漫画可以连续滚动，也可以每隔一段时间翻一页；分页模式一律整页翻页。速度在工具栏上方出现的那条调整。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "工具列的播放鍵會讓頁面自己走。捲動模式可以連續捲動，也可以每隔一段時間翻一頁；分頁模式一律整頁翻頁。速度在工具列上方出現的那條調整。"
+            "value" : "工具列的播放鍵會讓頁面自己走。捲動模式和漫畫可以連續捲動，也可以每隔一段時間翻一頁；分頁模式一律整頁翻頁。速度在工具列上方出現的那條調整。"
           }
         }
       }

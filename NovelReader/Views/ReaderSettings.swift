@@ -226,7 +226,7 @@ final class ReaderSettings {
     var autoTurnInterval: PageInterval {
         didSet { defaults.set(autoTurnInterval.seconds, forKey: Keys.autoTurnInterval) }
     }
-    /// How the scrolling reader moves on its own: gliding at a reading pace, or a page at a
+    /// How the scrolling reader and the comic one move on their own: gliding, or a page at a
     /// time. The paginated reader has only the second, so this is a question about scrolling.
     var autoAdvance: AutoAdvance {
         didSet { defaults.set(autoAdvance.rawValue, forKey: Keys.autoAdvance) }
@@ -247,6 +247,9 @@ final class ReaderSettings {
     /// looked at for as long as a screen of prose is read.
     var comicScrollPace: ComicPace {
         didSet { defaults.set(comicScrollPace.screensPerMinute, forKey: Keys.comicScrollPace) }
+    }
+    var comicTurnInterval: PageInterval {
+        didSet { defaults.set(comicTurnInterval.seconds, forKey: Keys.comicTurnInterval) }
     }
     /// How fast the voice reads a book out loud — see `SpeechPace`.
     ///
@@ -378,6 +381,7 @@ final class ReaderSettings {
         static let autoAdvance = "reader.autoAdvance"
         static let controlsPause = "reader.controlsPause"
         static let comicScrollPace = "reader.comicScrollPace"
+        static let comicTurnInterval = "reader.comicTurnInterval"
         static let speechPace = "reader.speechPace"
         static let speechVoices = "reader.speechVoices"
     }
@@ -478,6 +482,8 @@ final class ReaderSettings {
             screensPerMinute: defaults.object(forKey: Keys.comicScrollPace) as? Double
                 ?? ComicPace.standard.screensPerMinute
         )
+        let comicInterval = defaults.double(forKey: Keys.comicTurnInterval)
+        comicTurnInterval = comicInterval > 0 ? PageInterval(seconds: comicInterval) : .comic
         speechPace = SpeechPace(
             rate: defaults.object(forKey: Keys.speechPace) as? Double ?? SpeechPace.standard.rate
         )

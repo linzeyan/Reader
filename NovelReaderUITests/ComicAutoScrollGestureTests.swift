@@ -18,25 +18,20 @@ final class ComicAutoScrollGestureTests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
-        // The pace comes from the launch arguments rather than from dragging the slider,
-        // which would persist the choice into this simulator for every later test. It is
-        // the fastest the strip itself offers: at the default a walk would be waiting out
-        // twenty seconds a screen.
-        app.launchArguments = ["-NovelReaderDemoSeed", "-reader.comicScrollPace", "8"]
+    }
+
+    /// The pace comes from the launch arguments rather than from dragging the slider, which
+    /// would persist the choice into this simulator for every later test.
+    private func launch(_ arguments: [String]) {
+        app.launchArguments = ["-NovelReaderDemoSeed"] + arguments
         app.launch()
     }
 
     func testTheControlBarStartsAndStopsThePagesMovingOnTheirOwn() throws {
-        openTheDemoComic()
-        // Brings the chrome up. The middle band shows the controls however pages are
-        // turned — the same tap `ScreenshotTests` uses to photograph this bar.
-        app.tap()
-        let control = app.descendants(matching: .any)
-            .matching(identifier: "comic.autoScroll").firstMatch
-        XCTAssertTrue(
-            control.waitForExistence(timeout: 10),
-            "the comic reader's control bar should offer to move the pages"
-        )
+        // The fastest the strip itself offers: at the default a walk would be waiting out
+        // twenty seconds a screen.
+        launch(["-reader.autoAdvance", "scroll", "-reader.comicScrollPace", "8"])
+        let control = openTheDemoComicAndFindTheControl()
 
         let opened = whereTheReaderIs()
         XCTAssertFalse(opened.isEmpty, "the capsule should say which page this is")
@@ -60,6 +55,96 @@ final class ComicAutoScrollGestureTests: XCTestCase {
             whereTheReaderIs(), stopped,
             "pages switched off have to stay where the reader stopped them"
         )
+    }
+
+    /// 「漫畫好像沒有自動點擊翻頁 只有自動捲動 跟 小說不同」 — a reader who had asked for whole
+    /// pages got them in a novel and a glide in a comic. Held still until the interval is
+    /// up is half the claim: a glide also ends up on a later page.
+    func test_regression_fb20261226a_thePagesTurnAPageAtATimeWhenAskedTo() throws {
+        launch(["-reader.autoAdvance", "pages", "-reader.comicTurnInterval", "10"])
+        let control = openTheDemoComicAndFindTheControl()
+
+        let opened = whereTheReaderIs()
+        let resting = pageTops()
+        control.tap()
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertEqual(
+            pageTops(), resting,
+            "asked for whole pages, the comic scrolled before the page's time was up"
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any).matching(identifier: "comic.autoTurn.interval")
+                .firstMatch.exists,
+            "and the strip should ask how long a page is held, not how fast it scrolls"
+        )
+        XCTAssertTrue(
+            movedOn(from: opened, within: 30),
+            "the page was told to turn itself and the reader is still on the same one"
+        )
+
+        control.tap()
+        let stopped = whereTheReaderIs()
+        Thread.sleep(forTimeInterval: 13)
+        XCTAssertEqual(
+            whereTheReaderIs(), stopped,
+            "pages switched off have to stay where the reader stopped them"
+        )
+    }
+
+    /// 「漫畫最低要可以2秒翻頁」 — a page of a comic can be one panel, taken in at a glance.
+    /// Dragged rather than launched with: what is asked is whether the strip offers it.
+    func testTheStripGoesDownToTwoSecondsAPage() throws {
+        launch(["-reader.autoAdvance", "pages", "-reader.comicTurnInterval", "60"])
+        let control = openTheDemoComicAndFindTheControl()
+
+        let opened = whereTheReaderIs()
+        control.tap()
+        let strip = app.sliders["comic.autoTurn.interval"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 5), "the strip should ask how long a page is held")
+        strip.adjust(toNormalizedSliderPosition: 1)
+        let offered = (strip.value as? String)?.filter(\.isNumber)
+        XCTAssertEqual(offered, "2", "the fastest the strip offers a comic is two seconds a page")
+        XCTAssertTrue(
+            movedOn(from: opened, within: 15),
+            "at two seconds a page the reader is still on the page they started from"
+        )
+    }
+
+    /// The other half of the same report: the comic's own panel never asked the question,
+    /// so a reader looking for it there found nothing to turn on.
+    func test_regression_fb20261226a_theComicPanelAsksHowThePagesMove() throws {
+        launch([])
+        _ = openTheDemoComicAndFindTheControl()
+        app.descendants(matching: .any).matching(identifier: "comic.settings").firstMatch.tap()
+        let question = app.descendants(matching: .any)
+            .matching(identifier: "reader.settings.autoAdvance").firstMatch
+        XCTAssertTrue(
+            app.descendants(matching: .any).matching(identifier: "reader.settings.pageTurn")
+                .firstMatch.waitForExistence(timeout: 5),
+            "the panel should be up"
+        )
+        for _ in 0..<4 where !question.exists { app.swipeUp() }
+        XCTAssertTrue(question.exists, "the comic's panel should offer whole pages as well as a glide")
+    }
+
+    /// Opens the comic with the chrome up. The middle band shows the controls however pages
+    /// are turned — the same tap `ScreenshotTests` uses to photograph this bar.
+    private func openTheDemoComicAndFindTheControl() -> XCUIElement {
+        openTheDemoComic()
+        app.tap()
+        let control = app.descendants(matching: .any)
+            .matching(identifier: "comic.autoScroll").firstMatch
+        XCTAssertTrue(
+            control.waitForExistence(timeout: 10),
+            "the comic reader's control bar should offer to move the pages"
+        )
+        return control
+    }
+
+    /// Where every page on screen sits, which is what says whether anything moved.
+    private func pageTops() -> [CGFloat] {
+        app.descendants(matching: .any).matching(identifier: "comic.page")
+            .allElementsBoundByIndex.map(\.frame.minY).sorted()
     }
 
     /// The seeded comic whose pages are on the device. Opened by name for the reason the

@@ -1,5 +1,6 @@
 package com.zeyanlin.novelreader.ui
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -190,6 +191,8 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
     var place by remember { mutableStateOf<ComicPlace?>(null) }
     // The text reader's three, for its reasons: a session's switch, a finger that holds the pages, a strip that lingers.
     var autoScrolling by remember { mutableStateOf(false) }
+    val turnsPages = settings.autoAdvance == ReaderSettings.AutoAdvance.PAGES
+    val advancing = autoScrolling && !(settings.controlsPause && chrome)
     var touching by remember { mutableStateOf(false) }
     var paceAskedAt by remember { mutableStateOf<Long?>(null) }
     var lastWrite by remember { mutableStateOf(0L to (null as ComicPlace?)) }
@@ -363,8 +366,8 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
     }
 
     // Pages moving on their own, at a share of the window a second — the text reader's driver.
-    LaunchedEffect(autoScrolling, ready) {
-        if (!autoScrolling || !ready) return@LaunchedEffect
+    LaunchedEffect(advancing, ready, turnsPages) {
+        if (!advancing || !ready || turnsPages) return@LaunchedEffect
         list.autoScroll({ settings.comicScrollPace * list.layoutInfo.viewportSize.height / 60 }, { touching })
         autoScrolling = false
     }
@@ -401,6 +404,20 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
         if (!forward && !list.canScrollBackward) pulledAtTop = true
         val step = viewport - min(viewport * 0.12f, sliver)
         list.animateScrollBy(if (forward) step else -step)
+    }
+
+    LaunchedEffect(advancing, ready, turnsPages) {
+        if (!advancing || !ready || !turnsPages) return@LaunchedEffect
+        val clock = PageTurnClock(now = SystemClock::elapsedRealtime) {
+            if (!list.canScrollForward) {
+                false
+            } else {
+                turn(forward = true)
+                true
+            }
+        }
+        clock.onRanAground = { autoScrolling = false }
+        clock.run({ settings.comicTurnSeconds }, { touching || list.isScrollInProgress })
     }
 
     /**
@@ -585,6 +602,7 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
                 onPrevious = chapters.getOrNull(index - 1)?.let { { jump(ComicLanding(it, 0)) } },
                 onNext = chapters.getOrNull(index + 1)?.takeIf { index >= 0 }?.let { { jump(ComicLanding(it, 0)) } },
                 autoScrolling = autoScrolling,
+                turnsPages = turnsPages,
                 onAutoScroll = { autoScrolling = !autoScrolling },
                 onSettings = { showSettings = true },
             )
@@ -595,10 +613,18 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
             enter = slideInVertically(tween(200)) { it / 2 } + fadeIn(tween(200)),
             exit = slideOutVertically(tween(200)) { it / 2 } + fadeOut(tween(200)),
         ) {
-            AutoScrollStrip(
-                (settings.comicScrollPace * 10).roundToInt(), ReaderSettings.COMIC_PACE_TENTHS, { settings.comicScrollPace = it / 10f },
-                onTouched = { paceAskedAt = System.currentTimeMillis() },
-            )
+            if (turnsPages) {
+                AutoScrollStrip(
+                    settings.comicTurnSeconds, ReaderSettings.COMIC_TURN_SECONDS, { settings.comicTurnSeconds = it },
+                    onTouched = { paceAskedAt = System.currentTimeMillis() },
+                    label = "翻頁間隔", readout = "${settings.comicTurnSeconds} 秒", mirrored = true,
+                )
+            } else {
+                AutoScrollStrip(
+                    (settings.comicScrollPace * 10).roundToInt(), ReaderSettings.COMIC_PACE_TENTHS, { settings.comicScrollPace = it / 10f },
+                    onTouched = { paceAskedAt = System.currentTimeMillis() },
+                )
+            }
         }
     }
 
@@ -679,6 +705,7 @@ private fun ComicToolbar(
     onPrevious: (() -> Unit)?,
     onNext: (() -> Unit)?,
     autoScrolling: Boolean,
+    turnsPages: Boolean,
     onAutoScroll: () -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -691,7 +718,7 @@ private fun ComicToolbar(
         ReaderButton.CATALOG -> BarControl("目錄", onCatalog) { ToolbarIcon(Symbols.ListBullet, true) }
         ReaderButton.PREVIOUS -> BarControl("上一章", onPrevious) { ToolbarIcon(Symbols.ArrowUpToLine, onPrevious != null) }
         ReaderButton.NEXT -> BarControl("下一章", onNext) { ToolbarIcon(Symbols.ArrowDownToLine, onNext != null) }
-        ReaderButton.AUTO_SCROLL -> BarControl(if (autoScrolling) "停止自動捲動" else "開始自動捲動", onAutoScroll) {
+        ReaderButton.AUTO_SCROLL -> BarControl(autoAdvanceLabel(autoScrolling, turnsPages), onAutoScroll) {
             ToolbarIcon(if (autoScrolling) Symbols.PauseCircle else Symbols.PlayCircle, true)
         }
         ReaderButton.SETTINGS -> BarControl("翻頁方式", onSettings) { ToolbarIcon(Symbols.HandTap, true) }

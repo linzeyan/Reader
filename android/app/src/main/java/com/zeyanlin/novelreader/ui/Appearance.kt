@@ -214,6 +214,8 @@ class ReaderSettings(private val prefs: SharedPreferences, files: File) {
      */
     var comicScrollPace by stored({ getFloat("reader.comicScrollPace", 3f) }) { putFloat("reader.comicScrollPace", it) }
 
+    var comicTurnSeconds by int("reader.comicTurnInterval", 20)
+
     /** How fast the voice reads, as Android's multiplier — not iOS's scale, and not carried by a backup, as iOS does not carry it. */
     var speechRate by stored({ getFloat("reader.speechRate", 1f) }) { putFloat("reader.speechRate", it) }
 
@@ -423,6 +425,7 @@ class ReaderSettings(private val prefs: SharedPreferences, files: File) {
 
         /** A glance at a page of dialogue to a slow read of dense prose at a large type size — iOS's `PageInterval.range`. */
         val AUTO_TURN_SECONDS = 5..120
+        val COMIC_TURN_SECONDS = 2..120
 
         /** Tenths of a screen a minute: from the lettering of a dense page to looking rather than reading — iOS's `ComicPace.range`. */
         val COMIC_PACE_TENTHS = 5..80
@@ -670,7 +673,7 @@ fun AppearanceSections(
                     IosSwitch(settings.controlsPause) { settings.controlsPause = it }
                 }
             }
-            footer("工具列的播放鍵會讓頁面自己走。捲動模式可以連續捲動，也可以每隔一段時間翻一頁；分頁模式一律整頁翻頁。速度在工具列上方出現的那條調整。工具列出現時，自動捲動、自動翻頁與朗讀會暫停，收起後繼續；你自己按的暫停不會被繼續。關閉時，可以邊看頁面移動邊調速度。")
+            footer("工具列的播放鍵會讓頁面自己走。捲動模式和漫畫可以連續捲動，也可以每隔一段時間翻一頁；分頁模式一律整頁翻頁。速度在工具列上方出現的那條調整。工具列出現時，自動捲動、自動翻頁與朗讀會暫停，收起後繼續；你自己按的暫停不會被繼續。關閉時，可以邊看頁面移動邊調速度。")
             gap(20.dp)
             item {
                 Cell(Edge.ONLY) {

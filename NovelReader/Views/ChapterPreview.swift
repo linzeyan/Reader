@@ -134,7 +134,8 @@ struct ChapterPreview: View {
 
     private func pages(of opened: ComicReaderModel.LoadedChapter) -> some View {
         ComicScrollingPages(
-            chapters: [opened], target: nil, footer: .none, fetcher: env.images, autoScroll: nil,
+            chapters: [opened], target: nil, footer: .none, fetcher: env.images,
+            autoScroll: nil, autoTurn: nil,
             onPlaceChange: { _ in }, onNeedsNext: {}, onNeedsPrevious: {}, onTouch: { _ in },
             onTap: { _ in false }, onTargetReached: {}, onAutoScrollEnded: {}, trace: nil
         )

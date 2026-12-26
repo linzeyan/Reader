@@ -206,7 +206,10 @@ struct ReaderView: View {
                     )
                 } else if autoScrolling {
                     AutoScrollBar(
-                        settings: settings, turnsPages: turnsPages,
+                        reader: "reader", turnsPages: turnsPages,
+                        pace: $settings.autoScrollPace.linesPerMinute, paces: ReadingPace.range,
+                        seconds: $settings.autoTurnInterval.seconds,
+                        intervals: PageInterval.range,
                         onTouched: { paceAskedAt = .now }
                     )
                 }
@@ -1171,15 +1174,9 @@ private struct ReaderControlBar: View {
             // A state rather than an action, so it says which one it is in: a play glyph
             // on a page already moving would be a button promising what it has just done.
             let moving = autoScrolling.wrappedValue
-            let label: LocalizedStringKey = switch (moving, turnsPages) {
-            case (true, true): "reader.autoTurn.stop"
-            case (false, true): "reader.autoTurn.start"
-            case (true, false): "reader.autoScroll.stop"
-            case (false, false): "reader.autoScroll.start"
-            }
             return Control(
                 icon: moving ? "pause.circle" : "play.circle",
-                label: label,
+                label: ReaderButton.autoScrollLabel(moving: moving, turnsPages: turnsPages),
                 identifier: "reader.autoScroll"
             ) { autoScrolling.wrappedValue.toggle() }
         case .speech:
@@ -1333,17 +1330,33 @@ private struct SpeechBar: View {
     }
 }
 
+extension ReaderButton {
+    static func autoScrollLabel(moving: Bool, turnsPages: Bool) -> LocalizedStringKey {
+        switch (moving, turnsPages) {
+        case (true, true): "reader.autoTurn.stop"
+        case (false, true): "reader.autoTurn.start"
+        case (true, false): "reader.autoScroll.stop"
+        case (false, false): "reader.autoScroll.start"
+        }
+    }
+}
+
 /// How fast a page that is moving on its own moves.
 ///
 /// A strip of its own above the control bar rather than a row in the settings sheet. The
 /// only way to tell whether a scrolling speed is right is to watch the text go past while
 /// you change it — which is the same reason that sheet is half-height and not resizable —
 /// and a speed set over a page that has stopped to show you a sheet is set blind.
-private struct AutoScrollBar: View {
-    @Bindable var settings: ReaderSettings
+struct AutoScrollBar: View {
+    /// Whose strip this is, which is what its accessibility identifiers begin with.
+    let reader: String
     /// Whether the page is turned rather than glided, which is a different quantity to set
     /// — see `PageInterval`.
     let turnsPages: Bool
+    @Binding var pace: Double
+    let paces: ClosedRange<Double>
+    @Binding var seconds: Double
+    let intervals: ClosedRange<Double>
     /// The reader is still setting this, so the strip has not outstayed its welcome — see
     /// `ReaderView.paceAskedAt`.
     let onTouched: () -> Void
@@ -1352,25 +1365,20 @@ private struct AutoScrollBar: View {
         HStack(spacing: 14) {
             Image(systemName: "tortoise")
             if turnsPages {
-                Slider(value: fasterIsRight, in: PageInterval.range) { _ in onTouched() }
+                Slider(value: fasterIsRight, in: intervals) { _ in onTouched() }
                     .accessibilityLabel(Text("reader.autoTurn.interval"))
                     .accessibilityValue(Text(secondsLabel))
-                    .accessibilityIdentifier("reader.autoTurn.interval")
+                    .accessibilityIdentifier("\(reader).autoTurn.interval")
             } else {
-                Slider(
-                    value: $settings.autoScrollPace.linesPerMinute,
-                    in: ReadingPace.range
-                ) { _ in
-                    onTouched()
-                }
-                .accessibilityLabel(Text("reader.autoScroll.speed"))
-                .accessibilityIdentifier("reader.autoScroll.speed")
+                Slider(value: $pace, in: paces) { _ in onTouched() }
+                    .accessibilityLabel(Text("reader.autoScroll.speed"))
+                    .accessibilityIdentifier("\(reader).autoScroll.speed")
             }
             Image(systemName: "hare")
             // A number only here: "a page every 45 seconds" is something a reader can
             // check against their own reading, which a glide's position is not.
             if turnsPages {
-                Text(secondsLabel).monospacedDigit()
+                Text(secondsLabel).monospacedDigit().frame(minWidth: 44, alignment: .trailing)
             }
         }
         .font(.footnote)
@@ -1386,20 +1394,16 @@ private struct AutoScrollBar: View {
     }
 
     private var secondsLabel: LocalizedStringKey {
-        "reader.autoTurn.seconds \(Int(settings.autoTurnInterval.seconds))"
+        "reader.autoTurn.seconds \(Int(seconds))"
     }
 
     /// The interval mirrored, so the strip reads like its twin: tortoise on the left, hare
     /// on the right. Fewer seconds a page is faster, and a slider that got faster towards
     /// the tortoise would be the one control on this screen that runs backwards.
     private var fasterIsRight: Binding<Double> {
-        let range = PageInterval.range
-        return Binding(
-            get: { range.upperBound + range.lowerBound - settings.autoTurnInterval.seconds },
-            set: {
-                settings.autoTurnInterval.seconds = (range.upperBound + range.lowerBound - $0)
-                    .rounded()
-            }
+        Binding(
+            get: { intervals.upperBound + intervals.lowerBound - seconds },
+            set: { seconds = (intervals.upperBound + intervals.lowerBound - $0).rounded() }
         )
     }
 }

@@ -224,6 +224,8 @@ final class ComicScrollView: UIScrollView {
         setContentOffset(CGPoint(x: contentOffset.x, y: landed), animated: animated)
     }
 
+    var hasMoreBelow: Bool { contentOffset.y + bounds.height < contentSize.height - 0.5 }
+
     func showFooter(_ state: ReaderTextFooter.State) {
         footer.show(state)
     }

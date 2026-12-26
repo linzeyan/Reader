@@ -48,6 +48,9 @@ struct ComicScrollingPages: UIViewRepresentable {
     /// conversion needs the height of the window and this is the only side of the boundary
     /// that knows it — magnified, that height is not the screen's. See `ComicPace`.
     let autoScroll: ComicPace?
+    /// How long a screen of pages is held before it turns itself. Nil is off, and never set
+    /// together with `autoScroll`: one page, one thing moving it.
+    let autoTurn: PageInterval?
 
     let onPlaceChange: (ComicPlace) -> Void
     let onNeedsNext: () -> Void
@@ -144,6 +147,16 @@ final class ComicScrollCoordinator {
         return driver
     }()
 
+    private lazy var pageClock: PageTurnClock = {
+        let clock = PageTurnClock { [weak self] in
+            guard let self, view?.hasMoreBelow == true else { return false }
+            turnPage(.next)
+            return true
+        }
+        clock.onRanAground = { [weak self] in self?.config?.onAutoScrollEnded() }
+        return clock
+    }()
+
     init(trace: TraceLog?) {
         // Under a name of its own, so a trace can say which reader the page was moving in.
         // The two drivers are the same type and the comic one is the one with a second way
@@ -158,6 +171,7 @@ final class ComicScrollCoordinator {
         view?.showFooter(config.footer)
         guard let view, view.pageWidth > 0 else { return }
         applyAutoScrollSpeed()
+        pageClock.setInterval(config.autoTurn?.seconds)
 
         if builtForWidth != view.pageWidth {
             // Every column describes a width nobody is reading at. Keep the page the
@@ -561,11 +575,13 @@ final class ComicScrollCoordinator {
     /// Anything the reader does with their own hands takes the pages back: a surface being
     /// dragged or pinched while something else also moves it is one nobody is steering.
     ///
-    /// One place rather than a call at each end of each gesture, because the driver holds a
-    /// single flag — and written from two sides, a pinch that ends over a resting finger
+    /// One place rather than a call at each end of each gesture, because each of the two holds
+    /// a single flag — and written from two sides, a pinch that ends over a resting finger
     /// would start the pages moving under it.
     private func holdAutoScroll() {
-        autoScroll.hold(isTouching || view?.isMagnifying == true)
+        let held = isTouching || view?.isMagnifying == true
+        autoScroll.hold(held)
+        pageClock.hold(held)
     }
 
     // MARK: - Touching
@@ -577,6 +593,7 @@ final class ComicScrollCoordinator {
         let zone = ReaderTapZone.zone(at: point, in: view.screenSize)
         guard config.onTap(zone) else { return }
         turnPage(zone)
+        if pageClock.isRunning { pageClock.pageArrived() }
     }
 
     func handleTouch(down: Bool) {

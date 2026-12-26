@@ -1305,15 +1305,7 @@ private fun Toolbar(
             ) { if (reloading) Spinner(size = 20.dp) else ToolbarIcon(Symbols.ArrowClockwise, onReload != null) }
         }
         // A state, not an action: a play glyph on a page already moving would promise what it has just done.
-        ReaderButton.AUTO_SCROLL -> BarControl(
-            when {
-                autoScrolling && turnsPages -> "停止自動翻頁"
-                turnsPages -> "開始自動翻頁"
-                autoScrolling -> "停止自動捲動"
-                else -> "開始自動捲動"
-            },
-            onAutoScroll,
-        ) {
+        ReaderButton.AUTO_SCROLL -> BarControl(autoAdvanceLabel(autoScrolling, turnsPages), onAutoScroll) {
             ToolbarIcon(if (autoScrolling) Symbols.PauseCircle else Symbols.PlayCircle, true)
         }
         // Filled while the voice reads, as the bookmark is filled on a saved page.

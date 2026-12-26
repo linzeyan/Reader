@@ -255,6 +255,13 @@ final class AutoScrollTests: XCTestCase {
     /// `testTheDefaultPaceIsInsideTheRangeTheSliderOffers`'s trap, for the interval.
     func testTheDefaultIntervalIsInsideTheRangeTheSliderOffers() {
         XCTAssertTrue(PageInterval.range.contains(PageInterval.standard.seconds))
+        XCTAssertTrue(PageInterval.comicRange.contains(PageInterval.comic.seconds))
+    }
+
+    /// A page of a comic can be one panel, taken in at a glance; a page of prose cannot.
+    func testAComicPageCanBeHeldForAsLittleAsTwoSeconds() {
+        XCTAssertEqual(PageInterval.comicRange.lowerBound, 2)
+        XCTAssertEqual(PageInterval.range.lowerBound, 5)
     }
 
     /// The whole promise: the page the reader is on stays for the interval they set, and

@@ -46,6 +46,12 @@ struct ComicReaderView: View {
         settings.resolvedPageTurn(forBook: book.id, kind: book.kind)
     }
 
+    private var turnsPages: Bool { settings.autoAdvance == .pages }
+
+    private var advancing: Bool {
+        autoScrolling && !(settings.controlsPause && showControls)
+    }
+
     /// Waits out the strip's welcome and takes it away.
     private func letThePaceStripGo() async {
         guard paceAskedAt != nil else { return }
@@ -90,6 +96,7 @@ struct ComicReaderView: View {
                     model: model,
                     onBack: settings.swipeToGoBack ? nil : { dismiss() },
                     autoScrolling: $autoScrolling,
+                    turnsPages: turnsPages,
                     showCatalog: $showCatalog,
                     showSettings: $showSettings,
                     arrangement: settings.resolvedToolbar(forBook: book.id, kind: book.kind)
@@ -101,7 +108,13 @@ struct ComicReaderView: View {
         // reasons.
         .overlay(alignment: .bottom) {
             if showControls, autoScrolling, paceAskedAt != nil {
-                ComicScrollBar(settings: settings, onTouched: { paceAskedAt = .now })
+                AutoScrollBar(
+                    reader: "comic", turnsPages: turnsPages,
+                    pace: $settings.comicScrollPace.screensPerMinute, paces: ComicPace.range,
+                    seconds: $settings.comicTurnInterval.seconds,
+                    intervals: PageInterval.comicRange,
+                    onTouched: { paceAskedAt = .now }
+                )
             }
         }
         .task(id: paceAskedAt) { await letThePaceStripGo() }
@@ -176,8 +189,8 @@ struct ComicReaderView: View {
                 fetcher: env.images,
                 // Held while the controls are up, for a reader who asked for that — see
                 // `ReaderSettings.controlsPause`. The switch itself stays on.
-                autoScroll: autoScrolling && !(settings.controlsPause && showControls)
-                    ? settings.comicScrollPace : nil,
+                autoScroll: advancing && !turnsPages ? settings.comicScrollPace : nil,
+                autoTurn: advancing && turnsPages ? settings.comicTurnInterval : nil,
                 onPlaceChange: { model.record($0) },
                 onNeedsNext: {
                     guard model.canLoadNext else { return }
@@ -308,6 +321,7 @@ private struct ComicControlBar: View {
     /// `ReaderSettings.swipeToGoBack`, and the text reader's bar, which does the same.
     let onBack: (() -> Void)?
     @Binding var autoScrolling: Bool
+    let turnsPages: Bool
     @Binding var showCatalog: Bool
     @Binding var showSettings: Bool
     let arrangement: (bar: [ReaderButton], folded: [ReaderButton])
@@ -397,7 +411,9 @@ private struct ComicControlBar: View {
             // just done.
             return Control(
                 icon: autoScrolling ? "pause.circle" : "play.circle",
-                label: autoScrolling ? "reader.autoScroll.stop" : "reader.autoScroll.start",
+                label: ReaderButton.autoScrollLabel(
+                    moving: autoScrolling, turnsPages: turnsPages
+                ),
                 identifier: "comic.autoScroll"
             ) { autoScrolling.toggle() }
         case .settings:
@@ -423,39 +439,5 @@ private struct ComicControlBar: View {
         let identifier: String
         var isEnabled = true
         let act: () -> Void
-    }
-}
-
-/// How fast pages that are moving on their own move.
-///
-/// The text reader's strip, in the unit a comic is paced by — see `ComicPace`. A strip
-/// over the pages rather than a row in the settings sheet, for that one's reason: the only
-/// way to tell whether a speed is right is to watch the book go past while you change it,
-/// and a speed set over a page that has stopped to show a sheet is set blind.
-private struct ComicScrollBar: View {
-    @Bindable var settings: ReaderSettings
-    /// The reader is still setting this — see `ComicReaderView.paceAskedAt`.
-    let onTouched: () -> Void
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "tortoise")
-            Slider(value: $settings.comicScrollPace.screensPerMinute, in: ComicPace.range) { _ in
-                onTouched()
-            }
-            .accessibilityLabel(Text("reader.autoScroll.speed"))
-            .accessibilityIdentifier("comic.autoScroll.speed")
-            Image(systemName: "hare")
-        }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 8)
-        .background(.bar, in: .capsule)
-        .padding(.horizontal, 12)
-        // Clear of the control bar's own resting place, so the two never stack on top of
-        // each other — the same clearance the text reader's strip keeps.
-        .padding(.bottom, 72)
-        .transition(.opacity.combined(with: .move(edge: .bottom)))
     }
 }
