@@ -601,6 +601,7 @@ final class ReaderScrollCoordinator {
         followSpeech(config)
         view?.redraw()
         reportPlace()
+        askForNextIfNeeded()
     }
 
     /// Recomputes every chapter's top.
@@ -628,7 +629,7 @@ final class ReaderScrollCoordinator {
 
     /// The chapter a content height falls in.
     func chapter(atY y: CGFloat) -> PlacedColumn? {
-        placed.last { $0.top <= y } ?? placed.first
+        placed.last { $0.top <= y + Self.visibleTurn } ?? placed.first
     }
 
     /// What the model should store for the current scroll offset.
@@ -722,14 +723,9 @@ final class ReaderScrollCoordinator {
         // `placed.count == chapters.count` rather than the `restoring` flag the place
         // report uses, because it states the thing itself. It also covers the first
         // build, where there is no place to restore yet and so no flag to raise.
-        guard let config, let view, !placed.isEmpty,
-              placed.count == config.chapters.count
-        else { return }
-        let below = contentBelowReader
-        if below < view.visibleHeight * Self.leadWindows {
-            config.onNeedsNext()
-        }
-        if below < view.visibleHeight * Self.ranOutWindows {
+        guard let config, let view, isStackWhole else { return }
+        askForNextIfNeeded()
+        if contentBelowReader < view.visibleHeight * Self.ranOutWindows {
             config.onRanOut()
         }
         // Only when actually heading up: a landing sits at the head of its chapter,
@@ -740,6 +736,18 @@ final class ReaderScrollCoordinator {
         if view.isMovingUp, view.readingOffset < view.visibleHeight * Self.leadWindows {
             config.onNeedsPrevious()
         }
+    }
+
+    private var isStackWhole: Bool {
+        !placed.isEmpty && placed.count == config?.chapters.count
+    }
+
+    /// Also asked as each column lands: a chapter that fits on the screen is never scrolled.
+    private func askForNextIfNeeded() {
+        guard let config, let view, isStackWhole,
+              contentBelowReader < view.visibleHeight * Self.leadWindows
+        else { return }
+        config.onNeedsNext()
     }
 
     // MARK: - Moving the reader
@@ -867,6 +875,7 @@ final class ReaderScrollCoordinator {
                 "turn dir=\(zone == .next ? "next" : "prev") nowhere "
                     + String(format: "below=%.0f", contentBelowReader)
             )
+            if zone == .next { askForMoreIfNeeded() }
             return
         }
         // Animated, unlike a jump between chapters: this is the reader moving through
@@ -954,11 +963,13 @@ final class ReaderScrollCoordinator {
     /// the reader is at the top of a paragraph that fills the screen, and the next
     /// screenful of it is what going on has always meant.
     func pageTurnDestination(_ zone: ReaderTapZone.Zone) -> CGFloat? {
-        guard let view, let aimed = aimedTurn(zone, in: view) else { return nil }
-        guard abs(aimed - view.readingOffset) <= Self.visibleTurn else { return aimed }
-        let window = zone == .next ? view.visibleHeight : -view.visibleHeight
-        let landing = view.clamped(view.readingOffset + window)
-        return abs(landing - view.readingOffset) <= Self.visibleTurn ? nil : landing
+        guard let view, var destination = aimedTurn(zone, in: view) else { return nil }
+        if abs(destination - view.readingOffset) <= Self.visibleTurn {
+            destination = view.readingOffset
+                + (zone == .next ? view.visibleHeight : -view.visibleHeight)
+        }
+        let travel = view.clamped(destination) - view.readingOffset
+        return (zone == .next ? travel : -travel) > Self.visibleTurn ? destination : nil
     }
 
     /// The turn `ReaderTapZone`'s rule asks for: a paragraph on screen, and the point of

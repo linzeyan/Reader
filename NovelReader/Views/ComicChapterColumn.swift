@@ -125,7 +125,7 @@ final class ComicChapterColumn {
     /// what gets written down as the reading position, so reopening the book lands a
     /// page earlier again, every time. A sliver of the page above showing at the very
     /// top of the screen is not a page anybody is reading.
-    private static let boundaryTolerance: CGFloat = 0.5
+    static let boundaryTolerance: CGFloat = 0.5
 
     /// Which page a height in this column falls on.
     ///

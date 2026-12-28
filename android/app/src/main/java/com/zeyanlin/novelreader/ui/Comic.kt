@@ -346,13 +346,10 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
     // two: a page is most of a screen, and two would fetch the next chapter on opening this one.
     LaunchedEffect(ready) {
         if (!ready) return@LaunchedEffect
-        snapshotFlow {
-            val info = list.layoutInfo
-            Triple(list.firstVisibleItemIndex, info.visibleItemsInfo.lastOrNull()?.index ?: 0, info.totalItemsCount)
-        }.collect { (first, last, total) ->
+        list.reach { pulledAtTop }.collect { (first, last, total, headingBack) ->
             // The footer aside, at most a page below the window.
             if (total - 2 - last < 2 && !loadingNext && nextFailure == null) loadNext()
-            if (first < 2 && !loadingPrevious && (list.lastScrolledBackward || pulledAtTop)) loadPrevious()
+            if (first < 2 && !loadingPrevious && headingBack) loadPrevious()
         }
     }
 

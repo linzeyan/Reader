@@ -218,6 +218,53 @@ final class ReaderScrollCoordinatorTests: XCTestCase {
         )
     }
 
+    // MARK: - Chapters shorter than the screen
+
+    /// 「章節過短 不滿一頁 就無法點擊 滑動翻頁」. The next chapter was asked for only by a
+    /// scroll, and a chapter that fits on the glass never makes one, so a short first
+    /// chapter was the end of the book.
+    func test_regression_fb20261228a_aChapterShorterThanTheScreenAsksForTheNextUntouched() async throws {
+        var wantedMore = 0
+        let first = chapter(0, paragraphs: 2)
+        try await show([first], onNeedsNext: { wantedMore += 1 })
+        XCTAssertLessThan(view.contentSize.height, view.visibleHeight, "nothing to scroll")
+        XCTAssertGreaterThan(wantedMore, 0, "nothing else will ever ask for chapter 2")
+
+        wantedMore = 0
+        try await show([first, chapter(1, paragraphs: 2)], onNeedsNext: { wantedMore += 1 })
+        XCTAssertGreaterThan(wantedMore, 0, "two short ones leave the same gap under them")
+    }
+
+    /// A next chapter that would not load is kept quiet until the reader wants it, and on a
+    /// page that cannot scroll wanting it is a tap or a pull.
+    func test_regression_fb20261228a_onlyTheReaderSaysTheyHaveRunOutOfAShortChapter() async throws {
+        var ranOut = 0
+        try await show([chapter(0, paragraphs: 2)], onRanOut: { ranOut += 1 })
+        XCTAssertEqual(ranOut, 0, "opening the book is not reading to the foot of it")
+
+        coordinator.turnPage(.next)
+        XCTAssertGreaterThan(ranOut, 0, "a tap that has nowhere to go has to be heard")
+        XCTAssertTrue(view.alwaysBounceVertical, "and a pull has to move something")
+    }
+
+    /// The last chapter of a downloaded book, short, with the one before it put in above:
+    /// the reader is parked past where the content can scroll to, and the turn's clamp took
+    /// them back into the chapter before on a tap that asked to go on.
+    func test_regression_fb20261228a_goingOnFromAShortLastChapterDoesNotGoBack() async throws {
+        let last = chapter(1, paragraphs: 2)
+        try await show([last])
+        try await show([chapter(0, paragraphs: 40), last])
+        let before = view.readingOffset
+        XCTAssertEqual(coordinator.currentPlace()?.chapterIndex, 1)
+
+        XCTAssertNil(coordinator.pageTurnDestination(.next), "there is nothing further on")
+        coordinator.turnPage(.next)
+        XCTAssertEqual(view.readingOffset, before)
+
+        let back = try XCTUnwrap(coordinator.pageTurnDestination(.previous))
+        XCTAssertLessThan(back, before, "and the way back is still there")
+    }
+
     // MARK: - The guarantee
 
     func testAChapterArrivingAboveTheReaderDoesNotMoveTheTextTheyAreReading() async throws {

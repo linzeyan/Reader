@@ -113,6 +113,7 @@ final class ComicScrollView: UIScrollView {
         backgroundColor = .black
         contentInsetAdjustmentBehavior = .never
         showsVerticalScrollIndicator = true
+        alwaysBounceVertical = true
         delegate = self
         addSubview(content)
         content.addSubview(footer)

@@ -32,22 +32,28 @@ final class ComicScrollCoordinatorTests: XCTestCase {
         coordinator = nil
     }
 
+    /// One chapter per count, the last of them chapter 1.
     private func pages(
-        autoTurn: PageInterval?, onAutoScrollEnded: @escaping () -> Void = {}
+        _ counts: Int..., autoTurn: PageInterval? = nil, onNeedsNext: @escaping () -> Void = {},
+        onAutoScrollEnded: @escaping () -> Void = {}
     ) -> ComicScrollingPages {
+        let counts = counts.isEmpty ? [8] : counts
         let nowhere = URL(fileURLWithPath: "/nonexistent")
         return ComicScrollingPages(
-            chapters: [ComicReaderModel.LoadedChapter(
-                chapter: Chapter(
-                    id: "book|c1", bookId: "book", siteChapterId: "c1", index: 1,
-                    title: "第 1 話", url: "https://alpha/1", addedAt: nil, downloadedAt: nil
-                ),
-                imageURLs: (0..<8).map { nowhere.appendingPathComponent("\($0).jpg") },
-                chapterPage: nowhere, keepPage: nil, cachedPage: nil, missingPages: []
-            )],
+            chapters: counts.enumerated().map { offset, count in
+                let index = offset + 2 - counts.count
+                return ComicReaderModel.LoadedChapter(
+                    chapter: Chapter(
+                        id: "book|c\(index)", bookId: "book", siteChapterId: "c\(index)", index: index,
+                        title: "第 \(index) 話", url: "https://alpha/\(index)", addedAt: nil, downloadedAt: nil
+                    ),
+                    imageURLs: (0..<count).map { nowhere.appendingPathComponent("\($0).jpg") },
+                    chapterPage: nowhere, keepPage: nil, cachedPage: nil, missingPages: []
+                )
+            },
             target: nil, footer: .none, fetcher: ImageFetcher(),
             autoScroll: nil, autoTurn: autoTurn,
-            onPlaceChange: { _ in }, onNeedsNext: {}, onNeedsPrevious: {}, onTouch: { _ in },
+            onPlaceChange: { _ in }, onNeedsNext: onNeedsNext, onNeedsPrevious: {}, onTouch: { _ in },
             onTap: { _ in true }, onTargetReached: {}, onAutoScrollEnded: onAutoScrollEnded,
             trace: nil
         )
@@ -99,5 +105,40 @@ final class ComicScrollCoordinatorTests: XCTestCase {
         coordinator.update(with: pages(autoTurn: PageInterval(seconds: 0.1), onAutoScrollEnded: { ended += 1 }))
         try await Task.sleep(for: .milliseconds(6_800))
         XCTAssertEqual(ended, 1)
+    }
+
+    /// 「章節過短 不滿一頁 就無法點擊 滑動翻頁」, in a comic: a chapter of one page, and one of
+    /// strips that looked long until they arrived.
+    func test_regression_fb20261228a_aChapterShorterThanTheScreenAsksForTheNextUntouched() throws {
+        var wantedMore = 0
+        coordinator.update(with: pages(1, onNeedsNext: { wantedMore += 1 }))
+        XCTAssertLessThan(view.contentSize.height, view.visibleHeight, "nothing to scroll")
+        XCTAssertGreaterThan(wantedMore, 0, "nothing else will ever ask for the next chapter")
+        XCTAssertTrue(view.alwaysBounceVertical, "and a pull has to move something")
+    }
+
+    func test_regression_fb20261228a_pagesThatArriveShorterThanTheScreenAskForTheNext() throws {
+        var wantedMore = 0
+        coordinator.update(with: pages(4, onNeedsNext: { wantedMore += 1 }))
+        XCTAssertEqual(wantedMore, 0, "by the estimate there are three screens to read")
+
+        let store = try XCTUnwrap(coordinator.placed.first).store
+        for page in 0..<4 { store.onSize?(page, CGSize(width: 900, height: 200)) }
+        XCTAssertLessThan(view.contentSize.height, view.visibleHeight, "nothing to scroll")
+        XCTAssertGreaterThan(wantedMore, 0)
+    }
+
+    func test_regression_fb20261228a_goingOnFromAShortLastChapterDoesNotGoBack() async throws {
+        // Pages that end between two pixels, as most pictures' do.
+        view.frame.size.width = 390.1
+        coordinator.update(with: pages(1))
+        coordinator.update(with: pages(3, 1))
+        let before = view.readingOffset
+        XCTAssertGreaterThan(before, 0, "the chapter before went in above")
+        XCTAssertEqual(coordinator.currentPlace()?.chapterIndex, 1, "and is not the one being read")
+
+        coordinator.turnPage(.next)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(view.readingOffset, before)
     }
 }

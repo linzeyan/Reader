@@ -78,6 +78,7 @@ final class ReaderTextScrollView: UIScrollView {
         // against and an automatic inset would silently move the text.
         contentInsetAdjustmentBehavior = .never
         showsVerticalScrollIndicator = true
+        alwaysBounceVertical = true
         delegate = self
         addSubview(canvas)
         addSubview(footer)

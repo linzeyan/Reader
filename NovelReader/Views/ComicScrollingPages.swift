@@ -193,6 +193,7 @@ final class ComicScrollCoordinator {
         view.refreshContentSize()
         refreshVisible()
         reportPlace()
+        askForNextIfNeeded()
     }
 
     /// The window changed measure, so the next update has to rebuild — which the width
@@ -332,6 +333,7 @@ final class ComicScrollCoordinator {
         // The correction may be the content this landing was waiting for.
         retryLanding()
         refreshVisible()
+        askForNextIfNeeded()
     }
 
     private func applyHeldCorrections() {
@@ -359,7 +361,7 @@ final class ComicScrollCoordinator {
     // MARK: - Where the reader is
 
     func chapter(atY y: CGFloat) -> PlacedComicChapter? {
-        placed.last { $0.top <= y } ?? placed.first
+        placed.last { $0.top <= y + ComicChapterColumn.boundaryTolerance } ?? placed.first
     }
 
     func currentPlace() -> ComicPlace? {
@@ -424,15 +426,22 @@ final class ComicScrollCoordinator {
 
     private func askForMoreIfNeeded() {
         guard let config, let view, !placed.isEmpty, !view.isMagnifying else { return }
-        let lead = view.visibleHeight * Self.leadWindows
-        if contentHeight - (view.readingOffset + view.visibleHeight) < lead {
-            config.onNeedsNext()
-        }
+        askForNextIfNeeded()
         // Only when actually heading up — a landing sits at the top of its chapter, and
         // pulling the previous one in there is the open that visibly runs backwards.
-        if view.isMovingUp, view.readingOffset < lead {
+        if view.isMovingUp, view.readingOffset < view.visibleHeight * Self.leadWindows {
             config.onNeedsPrevious()
         }
+    }
+
+    /// Also asked as chapters and picture sizes arrive: a chapter that fits on the screen is
+    /// never scrolled.
+    private func askForNextIfNeeded() {
+        guard let config, let view, !placed.isEmpty, !view.isMagnifying,
+              contentHeight - (view.readingOffset + view.visibleHeight)
+                < view.visibleHeight * Self.leadWindows
+        else { return }
+        config.onNeedsNext()
     }
 
     // MARK: - Drawing
@@ -553,6 +562,7 @@ final class ComicScrollCoordinator {
         if zone == .previous, view.readingOffset <= 0 { config.onNeedsPrevious() }
         let step = view.visibleHeight - min(view.visibleHeight * 0.12, 64)
         switch zone {
+        case .next where !view.hasMoreBelow: break
         case .next: view.setReadingOffset(view.readingOffset + step, animated: true)
         case .previous: view.setReadingOffset(view.readingOffset - step, animated: true)
         case .controls: break

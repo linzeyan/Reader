@@ -26,6 +26,9 @@ enum DemoSeed {
     /// shelves. Its own argument for `stressArgument`'s reason.
     nonisolated static let feedArgument = "-NovelReaderDemoFeed"
 
+    /// Adds one book to each shelf whose chapters are shorter than any phone's screen.
+    nonisolated static let shortArgument = "-NovelReaderDemoShort"
+
     nonisolated static var isRequested: Bool {
         ProcessInfo.processInfo.arguments.contains(launchArgument)
     }
@@ -66,6 +69,7 @@ enum DemoSeed {
             seed(stress, into: env)
         }
         if ProcessInfo.processInfo.arguments.contains(feedArgument) { seedFeed(into: env) }
+        if ProcessInfo.processInfo.arguments.contains(shortArgument) { seedShort(into: env) }
         env.reloadLibrary()
     }
 
@@ -253,6 +257,46 @@ enum DemoSeed {
             try? env.downloads.save(blocks: [picture] + text, book: book, siteChapterId: id)
         }
         try? env.repo.updateProgress(bookId: book.id, position: .chapterStart("1"), fraction: 0)
+    }
+
+    private static func seedShort(into env: AppEnvironment) {
+        let count = 6
+        func text(_ chapter: Int) -> [String] {
+            ["第\(chapter)則短札。渡口的燈亮到很晚，棧橋盡頭只剩一個人。"]
+                + paragraphs(chapter: chapter).prefix(3)
+        }
+        // Read online: the text is in the cache and not a download, so what lies before a
+        // chapter is loaded only when the reader asks for it.
+        if let book = try? env.repo.bookmark(
+            siteId: "demo.example.com", siteBookId: "7001", kind: .novel, title: "短札", author: "沈聞舟"
+        ) {
+            try? env.repo.replaceCatalog(bookId: book.id, entries: (1...count).map { index in
+                (siteChapterId: "\(index)", title: "第\(index)則　短札",
+                 url: "https://demo.example.com/book/7001/\(index)")
+            })
+            for index in 1...count {
+                env.cache.store(paragraphs: text(index), of: book, siteChapterId: "\(index)")
+            }
+        }
+        if let book = try? env.repo.bookmark(
+            siteId: Book.feedSiteId, siteBookId: "https://short.example.com/feed.xml", kind: .feed,
+            title: "短訊"
+        ) {
+            _ = try? env.repo.mergeCatalog(bookId: book.id, entries: (1...count).map { index in
+                (siteChapterId: "\(index)", title: "第\(index)則　短訊",
+                 url: "https://short.example.com/\(index)",
+                 publishedAt: Date(timeIntervalSinceNow: Double(index - count) * 86_400))
+            })
+            for index in 1...count {
+                try? env.downloads.save(
+                    blocks: text(index).map(ArticleBlock.paragraph), book: book, siteChapterId: "\(index)"
+                )
+            }
+        }
+        seed(DemoBook(
+            siteId: "comics.example.net", bookId: "7002", title: "一頁漫畫", author: "白川青",
+            chapterCount: count, downloaded: count, readingChapter: nil, kind: .comic, pagesPerChapter: 1
+        ), into: env)
     }
 
     private static func chapterTitle(_ demo: DemoBook, chapter: Int) -> String {

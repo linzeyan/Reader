@@ -433,12 +433,9 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
     // Reading ahead, and back once the reader heads that way.
     LaunchedEffect(ready, paged) {
         if (!ready || paged) return@LaunchedEffect
-        snapshotFlow {
-            val info = list.layoutInfo
-            Triple(list.firstVisibleItemIndex, info.visibleItemsInfo.lastOrNull()?.index ?: 0, info.totalItemsCount)
-        }.collect { (first, last, total) ->
+        list.reach { pulledAtTop }.collect { (first, last, total, headingBack) ->
             if (total - 1 - last < AHEAD && !loadingNext && nextFailure == null) loadNext()
-            if (first < AHEAD && !loadingPrevious && (list.lastScrolledBackward || pulledAtTop)) loadPrevious()
+            if (first < AHEAD && !loadingPrevious && headingBack) loadPrevious()
         }
     }
 
@@ -692,6 +689,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
     }
 
     suspend fun turn(forward: Boolean) {
+        if (!forward && !list.canScrollBackward) pulledAtTop = true
         val info = list.layoutInfo
         val viewport = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
         val visible = info.visibleItemsInfo
