@@ -50,6 +50,7 @@ object ExtractorScript {
         val imageURLs: List<String>,
         val title: String? = null,
         val matchedStrategy: String? = null,
+        val nextPageURL: String? = null,
     )
 
     @Serializable

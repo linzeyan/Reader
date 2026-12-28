@@ -198,8 +198,8 @@ final class BookService {
     ///
     /// The list is worth exactly this read and must not be stored: on these CDNs the
     /// address carries an expiry and a signature, so a list written down today is a
-    /// column of 403s tomorrow. That is also why it all has to come back from one
-    /// extraction — the fetcher parks the page on `about:blank` the moment this
+    /// column of 403s tomorrow. That is also why each page's list has to come back from
+    /// one extraction — the fetcher parks the page on `about:blank` the moment that
     /// returns, and the globals it was read from go with it.
     func chapterImageURLs(rule: SiteRule, chapter: Chapter) async throws -> [URL] {
         guard let url = URL(string: chapter.url) else { throw ServiceError.badURL }
@@ -207,20 +207,47 @@ final class BookService {
         // Ready the moment the page list can be read: a chapter page is mostly ad images,
         // and on the slowest site its load event never came, so every chapter waited out
         // the whole readable grace for a list it had had since the first second.
-        let payload = try await fetcher.fetch(
-            url, extracting: script, as: ExtractorScript.ComicImagesPayload.self,
-            signIn: rule.signIn, readyWhen: try ExtractorScript.comicImagesReady(rule)
-        )
-        let urls = payload.imageURLs.compactMap { URL(string: $0) }
-        guard !urls.isEmpty else { throw ServiceError.emptyChapter }
+        let ready = try ExtractorScript.comicImagesReady(rule)
+        var urls: [URL] = []
+        var title: String?
+        var visited: Set<URL> = []
+        var part: URL? = url
+        while let address = part, visited.insert(address).inserted {
+            try Task.checkCancellation()
+            let payload = try await fetcher.fetch(
+                address, extracting: script, as: ExtractorScript.ComicImagesPayload.self,
+                signIn: rule.signIn, waitingFor: rule.images?.waitFor, readyWhen: ready
+            )
+            let found = payload.imageURLs.compactMap { URL(string: $0) }
+            // Any part, not only the first: half a chapter must not pass for a whole one.
+            guard !found.isEmpty else { throw ServiceError.emptyChapter }
+            urls = Self.joining(urls, found)
+            title = title ?? payload.title
+            part = Self.nextPart(payload.nextPageURL, of: chapter.siteChapterId, rule: rule)
+        }
         // Same repair as the text path, and for the same reason: the catalog is
         // where a chapter is named, and some of these catalogs truncate their own
         // link text. Swallowed on failure — a tidier name is never worth failing
         // to open a chapter for.
-        if let fuller = Chapter.fullerTitle(payload.title, extending: chapter.title) {
+        if let fuller = Chapter.fullerTitle(title, extending: chapter.title) {
             try? repo.updateChapterTitle(chapterId: chapter.id, to: fuller)
         }
         return urls
+    }
+
+    /// The next part's address, or nil when the link leads out of this chapter.
+    nonisolated static func nextPart(_ link: String?, of siteChapterId: String, rule: SiteRule) -> URL? {
+        guard let link, rule.chapterId(inLinkText: link) == siteChapterId else { return nil }
+        return URL(string: link)
+    }
+
+    /// Puts the next part's pages after the ones already read, dropping the pages it opens
+    /// by repeating. Compared by path: each part may name a different mirror host.
+    nonisolated static func joining(_ pages: [URL], _ next: [URL]) -> [URL] {
+        let repeated = (0...min(pages.count, next.count)).last { count in
+            pages.suffix(count).map { $0.path() } == next.prefix(count).map { $0.path() }
+        } ?? 0
+        return pages + next.dropFirst(repeated)
     }
 
     /// Applies a rule's `dropParagraphPatterns`.

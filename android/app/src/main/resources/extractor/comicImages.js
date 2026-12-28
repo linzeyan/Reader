@@ -189,5 +189,9 @@
   // passes `Chapter.fullerTitle`'s prefix guard and was stored as the name.
   var heading = document.querySelector('h1');
   var title = heading ? clean(heading.textContent) : '';
-  return { imageURLs: urls, title: title || null, matchedStrategy: matched };
+  var next = c.nextPageSelector ? document.querySelector(c.nextPageSelector) : null;
+  return {
+    imageURLs: urls, title: title || null, matchedStrategy: matched,
+    nextPageURL: (next && next.href) || null
+  };
 })()

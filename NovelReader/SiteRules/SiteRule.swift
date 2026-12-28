@@ -297,6 +297,18 @@ struct SiteRule: Codable, Identifiable, Hashable {
     /// the extractor reports which one actually fired.
     struct Images: Codable, Hashable {
         let strategies: [Strategy]
+        /// See `Catalog.waitFor`: the page list, or its final addresses, arrive after load.
+        let waitFor: String?
+        /// The link to the next part of a chapter the site splits over several pages. It is
+        /// followed for as long as `idPatterns.chapterId` reads this same chapter off it, so
+        /// one link may serve as both "next part" and "next chapter".
+        let nextPageSelector: String?
+
+        init(strategies: [Strategy], waitFor: String? = nil, nextPageSelector: String? = nil) {
+            self.strategies = strategies
+            self.waitFor = waitFor
+            self.nextPageSelector = nextPageSelector
+        }
 
         /// One attempt, described entirely as data.
         ///

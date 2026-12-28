@@ -26,6 +26,8 @@ import java.io.File
  *     adb shell am start -n com.zeyanlin.novelreader/.ProbeActivity
  *     adb logcat -s Probe
  *
+ * `--es sites a,b` runs only those sites' checks.
+ *
  * `--es mode derive` instead derives a rule for each novel site from nothing but a book address
  * (the iOS `testDerivesWorkingRulesFromScratch`): the hand rule only finds a book on the front
  * page, and the derived rule's catalog is checked against the hand rule's. `--es mode trace
@@ -41,6 +43,8 @@ class ProbeActivity : ComponentActivity() {
 
         class Chapter(site: String, book: String, val chapter: String, val paragraphs: Int?, val chars: Int?) :
             Check(site, book)
+
+        class Images(site: String, book: String, val chapter: String, val count: Int) : Check(site, book)
     }
 
     // Each expectation is quoted from that site's notes, measured on iOS on 2026-09-26.
@@ -55,6 +59,8 @@ class ProbeActivity : ComponentActivity() {
         Check.Catalog("cxyqw", "12600", 33, "第一章 重生拒當皇家人(1)", "後記"),
         Check.Catalog("qimao", "143170", 1279),
         Check.Info("czbooks", "s6ojkc", "《青山》"),
+        // Split by the site over seven pages, read on 2026-12-28.
+        Check.Images("baozimh", "dengluweilaiyimonian-changpanyongzhe", "0", 301),
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,7 +72,7 @@ class ProbeActivity : ComponentActivity() {
                 "derive" -> intent.getStringExtra("url")?.let { deriveOne(fetcher, it) }
                     ?: deriveAll(fetcher, intent.getStringExtra("sites")?.split(",").orEmpty())
                 "trace" -> traceDerivation(fetcher, intent.getStringExtra("sites")?.split(",").orEmpty())
-                else -> runAll(BookService(fetcher))
+                else -> runAll(BookService(fetcher), intent.getStringExtra("sites")?.split(",").orEmpty())
             }
         }
     }
@@ -193,9 +199,9 @@ class ProbeActivity : ComponentActivity() {
         log(JSONObject().put("done", true))
     }
 
-    private suspend fun runAll(service: BookService) {
+    private suspend fun runAll(service: BookService, sites: List<String>) {
         val rules = handRules()
-        for (check in checks) {
+        for (check in checks.filter { sites.isEmpty() || it.site in sites }) {
             val rule = rules[check.site]
             val row = JSONObject().put("site", check.site).put("book", check.book)
             if (rule == null) {
@@ -226,6 +232,13 @@ class ProbeActivity : ComponentActivity() {
                             .put("chars", chars).put("expectChars", check.chars)
                             .put("head", paragraphs.first().take(30)).put("tail", paragraphs.last().takeLast(30))
                             .put("ok", check.paragraphs == null || (paragraphs.size == check.paragraphs && chars == check.chars))
+                    }
+                    is Check.Images -> {
+                        val urls = service.chapterImages(rule, rule.chapterUrl(check.book, check.chapter), check.chapter).imageURLs
+                        row.put("check", "images").put("chapter", check.chapter)
+                            .put("count", urls.size).put("distinct", urls.distinct().size).put("expectCount", check.count)
+                            .put("first", urls.first()).put("last", urls.last())
+                            .put("ok", urls.size == check.count)
                     }
                 }
             } catch (e: Exception) {

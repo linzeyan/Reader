@@ -822,7 +822,7 @@ class App : Application() {
     }
 
     private suspend fun liveImages(rule: SiteRule, chapter: Chapter, service: BookService = books): List<String> {
-        val fetched = service.chapterImages(rule, chapter.url)
+        val fetched = service.chapterImages(rule, chapter.url, chapter.siteChapterId)
         // Swallowed on failure, as for text: a tidier name is never worth failing a chapter for.
         Chapter.fullerTitle(fetched.title, chapter.title)?.let { runCatching { library.updateChapterTitle(chapter.id, it) } }
         return fetched.imageURLs

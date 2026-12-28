@@ -115,7 +115,12 @@ data class SiteRule(
     }
 
     @Serializable
-    data class Images(val strategies: List<Strategy>) {
+    data class Images(
+        val strategies: List<Strategy>,
+        val waitFor: String? = null,
+        /** Followed while `idPatterns.chapterId` reads the same chapter off the link. */
+        val nextPageSelector: String? = null,
+    ) {
         @Serializable
         data class Strategy(
             val type: Type,

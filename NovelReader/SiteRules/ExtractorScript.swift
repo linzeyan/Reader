@@ -69,6 +69,8 @@ enum ExtractorScript {
         /// `matchedSelector` exists: a rule surviving on its fallback should be
         /// visible and tightenable, not silently permanent.
         let matchedStrategy: String?
+        /// Where `images.nextPageSelector` points: the rest of this chapter, or the next one.
+        let nextPageURL: String?
     }
 
     // MARK: - Builders
@@ -734,7 +736,11 @@ enum ExtractorScript {
           // passes `Chapter.fullerTitle`'s prefix guard and was stored as the name.
           var heading = document.querySelector('h1');
           var title = heading ? clean(heading.textContent) : '';
-          return { imageURLs: urls, title: title || null, matchedStrategy: matched };
+          var next = c.nextPageSelector ? document.querySelector(c.nextPageSelector) : null;
+          return {
+            imageURLs: urls, title: title || null, matchedStrategy: matched,
+            nextPageURL: (next && next.href) || null
+          };
         })()
         """
     }

@@ -681,9 +681,12 @@ enum LiveSiteRules {
         }
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
         let decoder = JSONDecoder()
+        // TEST_RUNNER_NOVELREADER_SITE=<rule id>: a new rule is checked without asking every other site.
+        let only = ProcessInfo.processInfo.environment["NOVELREADER_SITE"]
         return try files
             .filter { $0.pathExtension == "json" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
             .map { try decoder.decode(SiteRule.self, from: try Data(contentsOf: $0)) }
+            .filter { only == nil || $0.id == only }
     }
 }
