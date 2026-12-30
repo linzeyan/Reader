@@ -268,12 +268,15 @@ final class ComicScrollCoordinator {
     private func dropChaptersNoLongerLoaded(_ config: ComicScrollingPages) {
         let live = Set(config.chapters.map(\.chapter.id))
         guard placed.contains(where: { !live.contains($0.chapterId) }) else { return }
-        let keep = currentPlace()
+        let anchor = readingAnchor()
+        let before = view?.readingOffset
         for chapter in placed where !live.contains(chapter.chapterId) { chapter.store.cancel() }
         placed.removeAll { !live.contains($0.chapterId) }
         restack()
         view?.refreshContentSize()
-        if let keep { scroll(toPage: keep.page, inChapter: keep.chapterIndex, animated: false) }
+        if let anchor, let now = absoluteTop(chapterId: anchor.chapterId, page: anchor.page) {
+            view?.shift(by: now - anchor.top, from: before)
+        }
     }
 
     private func restack() {

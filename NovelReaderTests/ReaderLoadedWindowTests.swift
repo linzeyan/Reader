@@ -149,6 +149,26 @@ final class ReaderLoadedWindowTests: XCTestCase {
         )
     }
 
+    /// Chapters of a line or two: more of them fit the screen than the window keeps each side.
+    /// Whatever the renderer asks for and does not get to keep it asks for again on the next
+    /// scrolled frame: 200 turns made 3,609 loads, and the reader was still in chapter 24.
+    func test_regression_fb20261230b_chaptersTheScreenStillNeedsAreNotTakenBack() async throws {
+        let model = ReaderModel(book: book, env: env)
+        await model.start(at: .chapterStart("c1"))
+        for _ in 0..<14 { await model.loadNext() }
+        XCTAssertEqual(
+            model.loaded.map(\.chapter.index), Array(0...14),
+            "a chapter that has just been asked for may not be dropped for being far away"
+        )
+        // Moving on gives back what is behind, as it always has.
+        for index in 1...9 {
+            model.noteSpoken(chapterIndex: index, anchor: .start)
+            await model.loadNext()
+        }
+        XCTAssertEqual(model.loaded.first?.chapter.index, 9 - model.loadedReach)
+        XCTAssertEqual(model.loaded.last?.chapter.index, 23)
+    }
+
     // MARK: - Helpers
 
     /// Reads on the way a reader does: the next chapter arrives, and the reader is in it.

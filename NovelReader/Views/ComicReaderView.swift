@@ -49,7 +49,7 @@ struct ComicReaderView: View {
     private var turnsPages: Bool { settings.autoAdvance == .pages }
 
     private var advancing: Bool {
-        autoScrolling && !(settings.controlsPause && showControls)
+        autoScrolling && scenePhase != .background && !(settings.controlsPause && showControls)
     }
 
     /// Waits out the strip's welcome and takes it away.

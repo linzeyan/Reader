@@ -49,6 +49,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zeyanlin.novelreader.data.TextHighlight
 import com.zeyanlin.novelreader.data.chapterShare
 import com.zeyanlin.novelreader.services.ChapterText
@@ -381,11 +384,16 @@ fun PagedChapter(
             // turned to by hand is a page not yet read. Timed from the page's arrival, so an interval
             // nudged mid-page counts what was already spent rather than pushing the turn away; and
             // restarted when the controls let go, so the page gets its whole interval back.
+            // The same for a page come back to from another app.
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
+            LifecycleEventEffect(Lifecycle.Event.ON_START) { shownAt = System.currentTimeMillis() }
             LaunchedEffect(autoTurn == null) { if (autoTurn != null) shownAt = System.currentTimeMillis() }
             LaunchedEffect(page, map, autoTurn) {
                 val seconds = autoTurn ?: return@LaunchedEffect
-                delay(seconds * 1000L - (System.currentTimeMillis() - shownAt))
-                turnNow(1)
+                lifecycle.whileOnScreen {
+                    delay(seconds * 1000L - (System.currentTimeMillis() - shownAt))
+                    turnNow(1)
+                }
             }
 
             // A sentence is on the page or it is not — the band the scrolling reader keeps the voice inside.

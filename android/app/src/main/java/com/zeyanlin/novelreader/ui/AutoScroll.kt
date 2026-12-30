@@ -25,10 +25,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * Moves a scrolling surface on its own — the iOS `AutoScrollDriver`. It offers a distance and is
@@ -103,6 +108,17 @@ suspend fun LazyListState.autoScroll(speed: () -> Float, held: () -> Boolean) {
     }
 }
 
+/**
+ * Runs [move] while the reader can see the page: ended when [onScreen] turns false, begun afresh when it is true again,
+ * so the page they come back to has its whole time. Not left to recomposition, which stops with the frames when the app
+ * leaves the screen: the clock went on ticking there, and the turn it had begun was finished in the reader's face.
+ */
+suspend fun whileOnScreen(onScreen: Flow<Boolean>, move: suspend () -> Unit) =
+    onScreen.distinctUntilChanged().collectLatest { if (it) move() }
+
+suspend fun Lifecycle.whileOnScreen(move: suspend () -> Unit) =
+    whileOnScreen(currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) }, move)
+
 class PageTurnClock(private val now: () -> Long, private val turn: suspend () -> Boolean) {
     var onRanAground: (() -> Unit)? = null
 
@@ -167,6 +183,7 @@ class PageTurnClock(private val now: () -> Long, private val turn: suspend () ->
 
     suspend fun run(interval: () -> Int?, held: () -> Boolean) {
         setInterval(interval())
+        pageArrived()
         while (isRunning) {
             hold(held())
             val due = due()

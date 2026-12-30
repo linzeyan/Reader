@@ -1,4 +1,5 @@
 import GRDB
+import Network
 import XCTest
 @testable import NovelReader
 
@@ -241,6 +242,47 @@ final class EngineStressTests: XCTestCase {
         _ = reclaiming
     }
 
+    /// The books `StressUITests` testC–testF leave moving on their own or tap through: large
+    /// pages in short chapters, and chapters of both kinds that never fill the screen.
+    /// Named to run before `test14ReadingHistory`, so the older books stay on top of the list.
+    func test13SeedMovingBooks() throws {
+        let large = (0..<5).map { page(number: $0, size: CGSize(width: 2_400, height: 3_600)) }
+        try seedComic("自動翻頁漫畫", chapters: 60, pages: large)
+        try seedComic("短條漫畫", chapters: 900, pages: [page(number: 0, size: CGSize(width: 1_600, height: 800))])
+        try seedNovel("中篇", chapters: 120, paragraphs: 10)
+        try seedNovel("短札", chapters: 900, paragraphs: 3)
+        try seedNovel("一句", chapters: 3_000, paragraphs: 1, characters: 12)
+        for round in 1...3 {
+            _ = measure("decode comic page 2400x3600, \(round)", bytes: large[round].count) {
+                ComicPageStore.decode(large[round], fitting: 402, scale: 3)
+            }
+        }
+    }
+
+    private func seedComic(_ title: String, chapters: Int, pages: [Data]) throws {
+        let book = try seedBook(title, kind: .comic, chapters: chapters)
+        for chapter in 0..<chapters { try downloads.save(pages: pages, book: book, siteChapterId: "\(chapter)") }
+    }
+
+    private func seedNovel(_ title: String, chapters: Int, paragraphs: Int, characters: Int = .max) throws {
+        let book = try seedBook(title, kind: .novel, chapters: chapters)
+        for chapter in 0..<chapters {
+            try downloads.save(
+                paragraphs: (0..<paragraphs).map { String(sentence(chapter * paragraphs + $0).prefix(characters)) },
+                book: book, siteChapterId: "\(chapter)"
+            )
+        }
+    }
+
+    private func seedBook(_ title: String, kind: SiteRule.Kind, chapters: Int) throws -> Book {
+        let book = try repo.bookmark(siteId: "moving.invalid", siteBookId: title, kind: kind, title: title)
+        try repo.replaceCatalog(bookId: book.id, entries: (0..<chapters).map {
+            (siteChapterId: "\($0)", title: "第\($0 + 1)回", url: "https://moving.invalid/\($0)")
+        })
+        try repo.updateProgress(bookId: book.id, position: .chapterStart("0"))
+        return book
+    }
+
     /// Puts the long novel and the long comic at the top of the reading history, which is
     /// where `StressUITests` opens them from.
     func test14ReadingHistory() throws {
@@ -321,6 +363,65 @@ final class EngineStressTests: XCTestCase {
           "chapter": { "titleSelectors": ["h1"], "contentSelectors": ["#content"], "stripSelectors": [] }
         }
         """.utf8))
+    }
+
+    // MARK: - Network, answered by this process
+
+    /// A chapter split over twenty pages of ten images, read whole, then with a page that
+    /// fails, one that repeats another, and links that never leave the chapter.
+    func test20SplitComicChapter() async throws {
+        @Sendable func images(_ part: Int) -> Range<Int> { (part - 1) * 10..<part * 10 }
+        @Sendable func next(_ part: Int) -> String { part < 20 ? "/c/5?p=\(part + 1)" : "/c/6" }
+
+        try await readSplit("split comic 20 parts, first") { ($0, images($0), next($0)) }
+        try await readSplit("split comic 20 parts") { ($0, images($0), next($0)) }
+        try await readSplit("split comic, part 20 empty") { ($0, $0 == 20 ? 0..<0 : images($0), next($0)) }
+        try await readSplit("split comic, part 11 repeats 10") { ($0, images($0 == 11 ? 10 : $0), next($0)) }
+        try await readSplit("split comic, part 20 links to 1") { ($0, images($0), $0 == 20 ? "/c/5?p=1" : next($0)) }
+        // Stopped by the server at a hundred, or a reader without a limit would never end.
+        try await readSplit("split comic, last part links to itself anew") { part in
+            (part, images(min(part, 20)), part < 100 ? "/c/5?p=\(part + 1)" : "/c/6")
+        }
+    }
+
+    private func readSplit(
+        _ name: String, _ part: @escaping @Sendable (Int) -> (Int, Range<Int>, String)
+    ) async throws {
+        let server = try PageServer { path in
+            let number = path.split(separator: "=").last.flatMap { Int($0) } ?? 1
+            let (_, images, next) = part(number)
+            return """
+            <html><head><title>第5話</title></head><body><h1>第5話</h1><div id="pics">
+            \(images.map { "<img data-src=\"https://m\(number % 3).comic.invalid/5/\($0).jpg\">" }.joined())
+            </div><a id="next" href="\(next)">下一頁</a></body></html>
+            """
+        }
+        defer { server.stop() }
+        let rule = try JSONDecoder().decode(SiteRule.self, from: Data("""
+        {
+          "id": "parts.invalid", "name": "parts", "host": "127.0.0.1", "kind": "comic",
+          "urls": { "book": "\(server.address)/b/{bookId}", "catalog": "\(server.address)/b/{bookId}",
+                    "chapter": "\(server.address)/c/{chapterId}" },
+          "idPatterns": { "bookId": "/b/([0-9]+)", "chapterId": "/c/([0-9]+)" },
+          "book": { "title": { "meta": "og:title" } },
+          "catalog": { "container": "#chapters", "linkSelector": "a", "order": "ascending" },
+          "images": { "strategies": [{ "type": "dom", "selector": "#pics img", "attributes": ["data-src"] }],
+                      "waitFor": "#pics", "nextPageSelector": "a#next" }
+        }
+        """.utf8))
+        let fetcher = WebFetcher()
+        let host = HeadlessHost(webView: fetcher.webView)
+        defer { host.tearDown() }
+        let service = BookService(fetcher: fetcher, repo: LibraryRepo(database: try AppDatabase.makeInMemory()))
+        let chapter = Chapter(
+            id: "p|1|5", bookId: "p|1", siteChapterId: "5", index: 0, title: "第5話", url: server.address + "/c/5"
+        )
+        let read = await measure(name) { try? await service.chapterImageURLs(rule: rule, chapter: chapter) }
+        let asked = server.asked.filter { $0.hasPrefix("/c/5") }
+        Meter.print([
+            "name": name + ", counts", "ms": 0, "main_gap_ms": 0, "images": read?.count ?? 0,
+            "requests": asked.count, "requests_repeated": asked.count - Set(asked).count,
+        ])
     }
 
     // MARK: - Parsing
@@ -453,15 +554,17 @@ final class EngineStressTests: XCTestCase {
     }
 
     /// A page as a scanlation serves it: 1600×2400, noisy enough that the JPEG stays big.
-    private func page(number: Int) -> Data {
+    private func page(number: Int, size: CGSize = CGSize(width: 1_600, height: 2_400)) -> Data {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        return UIGraphicsImageRenderer(size: CGSize(width: 1_600, height: 2_400), format: format)
+        return UIGraphicsImageRenderer(size: size, format: format)
             .jpegData(withCompressionQuality: 0.8) { context in
                 for index in 0..<6_000 {
                     let hue = CGFloat((index * 37 + number * 11) % 100) / 100
                     UIColor(hue: hue, saturation: 0.5, brightness: 0.9, alpha: 1).setFill()
-                    context.fill(CGRect(x: index * 97 % 1_600, y: index * 61 % 2_400, width: 40, height: 40))
+                    context.fill(CGRect(
+                        x: index * 97 % Int(size.width), y: index * 61 % Int(size.height), width: 40, height: 40
+                    ))
                 }
             }
     }
@@ -556,5 +659,44 @@ private final class Meter: @unchecked Sendable {
         getrusage(RUSAGE_SELF, &usage)
         return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec)
             + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000
+    }
+}
+
+/// Answers every GET on loopback with the page `page` makes of its path, and remembers what
+/// it was asked for.
+private final class PageServer: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "PageServer")
+    private let listener: NWListener
+    private let page: @Sendable (String) -> String
+    private var paths: [String] = []
+
+    var address: String { "http://127.0.0.1:\(listener.port?.rawValue ?? 0)" }
+    var asked: [String] { queue.sync { paths } }
+
+    init(page: @escaping @Sendable (String) -> String) throws {
+        self.page = page
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        let ready = DispatchSemaphore(value: 0)
+        listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
+        listener.newConnectionHandler = { [weak self] in self?.answer($0) }
+        listener.start(queue: queue)
+        _ = ready.wait(timeout: .now() + 5)
+    }
+
+    func stop() { listener.cancel() }
+
+    private func answer(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [self] data, _, _, _ in
+            let words = String(decoding: data ?? Data(), as: UTF8.self).split(separator: " ", maxSplits: 2)
+            guard words.count > 1 else { return connection.cancel() }
+            paths.append(String(words[1]))
+            let body = Data(page(String(words[1])).utf8)
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+            connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
+        }
     }
 }

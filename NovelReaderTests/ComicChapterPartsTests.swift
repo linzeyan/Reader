@@ -46,6 +46,27 @@ final class ComicChapterPartsTests: XCTestCase {
         ])
     }
 
+    /// A last part whose link carries something new every time (a counter, a stamp) is a
+    /// different address for ever. Unbounded, one chapter kept asking its site for pages until
+    /// the reader left. A single part served twice is not that, and the rest is still read.
+    func test_regression_fb20261230c_linksThatGoInCirclesEndTheChapter() async throws {
+        let beyond = Self.page(images: ["https://m1.comic.test/5/9.jpg"], as: "/c/5-5")
+        let again = Self.page(images: ["https://m1.comic.test/5/2.jpg"], as: "/c/5-4", next: beyond)
+        let twice = Self.page(images: ["https://m1.comic.test/5/1.jpg"], as: "/c/5-3", next: again)
+        let last = Self.page(images: ["https://m1.comic.test/5/2.jpg"], as: "/c/5-2", next: twice)
+        let first = Self.page(images: ["https://m1.comic.test/5/1.jpg"], as: "/c/5", next: last)
+        let circling = try await read(first)
+        XCTAssertEqual(
+            circling.map(\.absoluteString), ["https://m1.comic.test/5/1.jpg", "https://m1.comic.test/5/2.jpg"],
+            "two parts in a row with nothing new are the end of the chapter"
+        )
+
+        let rest = Self.page(images: ["https://m1.comic.test/5/2.jpg"], as: "/c/5-3")
+        let copy = Self.page(images: ["https://m1.comic.test/5/1.jpg"], as: "/c/5-2", next: rest)
+        let whole = try await read(Self.page(images: ["https://m1.comic.test/5/1.jpg"], as: "/c/5", next: copy))
+        XCTAssertEqual(whole, circling, "one part served twice must not cost the reader what follows it")
+    }
+
     /// The download marks a chapter complete on whatever this returns.
     func testAPartThatCannotBeReadFailsTheWholeChapter() async throws {
         let blank = Self.page(images: [], as: "/c/5-2")

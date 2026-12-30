@@ -111,7 +111,7 @@ struct ReaderView: View {
     /// controls. `autoScrolling` stays the reader's answer throughout, so the control and
     /// the speed strip go on saying it is on while the controls hold it.
     private var advancing: Bool {
-        autoScrolling && !(settings.controlsPause && showControls)
+        autoScrolling && scenePhase != .background && !(settings.controlsPause && showControls)
     }
 
     var body: some View {
@@ -1554,6 +1554,11 @@ final class ReaderModel {
     /// A variable only because the stress preload raises it — see `ReaderView`, where
     /// that switch is read. Nothing in the app writes it.
     var loadedReach = 7
+    /// How far from the chapter being read the renderer last had to ask for more: past
+    /// `loadedReach` when chapters are a line or two each. Dropping what it still needs made
+    /// it ask for the same chapter on every scrolled frame, and the page never moved on.
+    @ObservationIgnored private var neededAhead = 0
+    @ObservationIgnored private var neededBehind = 0
     private(set) var isLoading = false
     private(set) var error: String?
     /// A failure the look-ahead walked into, held back rather than shown.
@@ -1852,6 +1857,8 @@ final class ReaderModel {
         let mine = generation
         loaded = []
         probe("jump to=\(index) from=\(currentChapterIndex)")
+        neededAhead = 0
+        neededBehind = 0
         // Aimed before the load rather than after it. The renderer holds a target until
         // the chapter it names has a laid-out column and then applies it exactly, so
         // stating it early costs nothing — and the reports that arrive in the meantime
@@ -1932,6 +1939,7 @@ final class ReaderModel {
         guard !isLoading, let last = loaded.last else { return }
         let nextIndex = last.chapter.index + 1
         guard chapters.indices.contains(nextIndex) else { return }
+        neededAhead = nextIndex - currentChapterIndex
         // No longer deferred to a still screen, and nothing waits for one. The append
         // this used to be froze the main thread for 300–800ms — one SwiftUI transaction
         // growing a lazy stack by a whole chapter — which is why it was sliced up and
@@ -1985,6 +1993,7 @@ final class ReaderModel {
         }
         let target = index - 1
         guard chapters.indices.contains(target) else { return }
+        neededBehind = currentChapterIndex - target
         isLoading = true
         defer { isLoading = false }
         guard let content = try? await content(of: chapters[target]) else {
@@ -2627,10 +2636,14 @@ final class ReaderModel {
     ///   matter of course, which is wide enough that turning back to re-read never costs
     ///   a fetch.
     func dropDistantChapters(keeping reach: Int) {
+        dropChapters(behind: reach, ahead: reach)
+    }
+
+    private func dropChapters(behind: Int, ahead: Int) {
         guard let current = loaded.firstIndex(where: {
             $0.chapter.index == currentChapterIndex
         }) else { return }
-        let keep = max(0, current - reach)...min(loaded.count - 1, current + reach)
+        let keep = max(0, current - behind)...min(loaded.count - 1, current + ahead)
         guard keep.count < loaded.count else { return }
         // Read before the array is replaced, and reported because they are the check: a
         // `cur` outside `lo..hi` would mean the trim threw away the chapter being read.
@@ -2662,7 +2675,7 @@ final class ReaderModel {
     /// the air and cannot be re-aimed.
     private func trimLoadedWindow() {
         guard !isTouching, !isTurning else { return }
-        dropDistantChapters(keeping: loadedReach)
+        dropChapters(behind: max(loadedReach, neededBehind), ahead: max(loadedReach, neededAhead))
     }
 
     /// Re-aims the scrolling reader at the current position without re-fetching.

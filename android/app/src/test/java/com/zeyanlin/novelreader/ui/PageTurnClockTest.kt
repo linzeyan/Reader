@@ -1,6 +1,9 @@
 package com.zeyanlin.novelreader.ui
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -175,5 +178,28 @@ class PageTurnClockTest {
         now = 300_000
         clock.setInterval(10)
         assertEquals("the controls letting go must not turn the page at once", 310_000L, clock.due())
+    }
+
+    /** Behind another app nobody reads: no page may turn there, nor the moment the reader is back. */
+    @Test
+    fun regression_fb20261230e_nothingTurnsWhileTheAppIsOffTheScreen() = runBlocking {
+        val onScreen = MutableStateFlow(true)
+        val clock = PageTurnClock({ now }) { turns++; true }
+        val moving = launch { whileOnScreen(onScreen) { clock.run({ 10 }, { false }) } }
+        delay(50)
+
+        onScreen.value = false
+        delay(50)
+        now = 60_000
+        delay(300)
+        assertEquals("a page turned with nobody looking", 0, turns)
+
+        onScreen.value = true
+        delay(300)
+        assertEquals("the page come back to has not had its time", 0, turns)
+        now = 70_000
+        delay(300)
+        assertEquals("and then it goes on by itself", 1, turns)
+        moving.cancel()
     }
 }

@@ -141,4 +141,32 @@ final class ComicScrollCoordinatorTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(600))
         XCTAssertEqual(view.readingOffset, before)
     }
+
+    /// The next chapter arrives while a page is being read or turned, and the oldest one goes
+    /// at the same moment. The reader was put at the top of the page they were in: a glide
+    /// jumped back, and a turn stopped where it had got to, once in every chapter.
+    func test_regression_fb20261230d_lettingAChapterGoLeavesThePageWhereItIs() async throws {
+        coordinator.update(with: pages(5, 5, 5, 5))
+        let gone = try XCTUnwrap(coordinator.placed.first).height + ComicScrollCoordinator.chapterGap
+        let before = coordinator.placed[2].top + 1_000
+        view.setReadingOffset(before, animated: false)
+
+        coordinator.update(with: pages(5, 5, 5))
+        XCTAssertEqual(coordinator.placed.count, 3)
+        XCTAssertEqual(view.readingOffset, before - gone, accuracy: 1, "the page may not move")
+        XCTAssertFalse(view.isMovingUp, "and nobody turned back, so nothing is wanted from above")
+    }
+
+    func test_regression_fb20261230d_aTurnGoesTheWholeWayWhenAChapterIsLetGoUnderIt() async throws {
+        coordinator.update(with: pages(5, 5, 5, 5))
+        let gone = try XCTUnwrap(coordinator.placed.first).height + ComicScrollCoordinator.chapterGap
+        let before = coordinator.placed[2].top + 1_000
+        view.setReadingOffset(before, animated: false)
+
+        coordinator.turnPage(.next)
+        try await Task.sleep(for: .milliseconds(100))
+        coordinator.update(with: pages(5, 5, 5))
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(view.readingOffset, before + turn - gone, accuracy: 1)
+    }
 }

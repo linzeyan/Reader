@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -108,6 +109,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zeyanlin.novelreader.data.Book
 import com.zeyanlin.novelreader.data.Chapter
 import com.zeyanlin.novelreader.data.ReadingBookmark
@@ -136,6 +138,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** A chapter ready to draw; [article] holds a subscribed article's structure, whose plain text [paragraphs] still is, block for block. */
@@ -152,6 +155,24 @@ private class TitleEntry(override val loaded: Loaded) : Entry {
 
 private class ParagraphEntry(override val loaded: Loaded, val index: Int) : Entry {
     override val key = "p|${loaded.chapter.id}|$index"
+}
+
+/**
+ * How many chapters either side of the screen keep the layout of their paragraphs — the iOS `loadedReach`. A chapter's text
+ * is a few kilobytes and stays in the column for good; its layouts are a megabyte, and are made again when it is back in view.
+ */
+private const val LAYOUT_REACH = 7
+
+/** Counted from both ends of the screen: chapters of one line put more than [LAYOUT_REACH] of them on it. */
+internal fun chaptersInReach(ids: List<String>, top: String, bottom: String): Set<String> =
+    ids.subList(max(0, ids.indexOf(top) - LAYOUT_REACH), min(ids.size, ids.indexOf(bottom) + LAYOUT_REACH + 1)).toSet()
+
+/** Lets go of what is kept, by [Entry.key], for every chapter not in [ids]. */
+internal fun MutableMap<String, *>.keepChapters(ids: Set<String>) {
+    keys.retainAll { key ->
+        val rest = key.substringAfter('|')
+        (if (key.startsWith("p|")) rest.substringBeforeLast('|') else rest) in ids
+    }
 }
 
 /** Where the reader is: the anchor iOS stores, plus the share of the chapter read. */
@@ -234,6 +255,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
     var speechHeld by remember { mutableStateOf(false) }
     val turnsPages = paged || settings.autoAdvance == ReaderSettings.AutoAdvance.PAGES
     // `autoScrolling` stays the reader's answer while the controls hold the page, so the button and the strip go on saying it is on.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val advancing = autoScrolling && !(settings.controlsPause && chrome)
     var touching by remember { mutableStateOf(false) }
     // Chapters the voice fetched past the column, for the share of a chapter it writes down.
@@ -437,6 +459,15 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
             if (total - 1 - last < AHEAD && !loadingNext && nextFailure == null) loadNext()
             if (first < AHEAD && !loadingPrevious && headingBack) loadPrevious()
         }
+    }
+
+    LaunchedEffect(ready, paged) {
+        if (!ready || paged) return@LaunchedEffect
+        fun chapterOf(item: LazyListItemInfo?) = item?.let { entries.getOrNull(it.index) }?.loaded?.chapter?.id
+        snapshotFlow { list.layoutInfo.visibleItemsInfo.let { chapterOf(it.firstOrNull()) to chapterOf(it.lastOrNull()) } }
+            .distinctUntilChanged().collect { (top, bottom) ->
+                if (top != null && bottom != null) layouts.keepChapters(chaptersInReach(loaded.map { it.chapter.id }, top, bottom))
+            }
     }
 
     // Progress: written as the reader moves, at most every five seconds (ProgressWriteRule.swift).
@@ -740,8 +771,10 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
     val lineHeight by rememberUpdatedState(with(density) { bodyStyle.lineHeight.toPx() })
     LaunchedEffect(advancing, ready, turnsPages) {
         if (!advancing || !ready || turnsPages) return@LaunchedEffect
-        list.autoScroll({ settings.autoScrollPace * lineHeight / 60 }, { touching })
-        autoScrolling = false
+        lifecycle.whileOnScreen {
+            list.autoScroll({ settings.autoScrollPace * lineHeight / 60 }, { touching })
+            autoScrolling = false
+        }
     }
     // The same turn a tap on the next-page zone makes; a drag, a fling or a tapped turn holds the clock and starts the page over when it ends.
     LaunchedEffect(advancing, ready, turnsPages, paged) {
@@ -755,7 +788,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
             }
         }
         clock.onRanAground = { autoScrolling = false }
-        clock.run({ settings.autoTurnSeconds }, { touching || list.isScrollInProgress })
+        lifecycle.whileOnScreen { clock.run({ settings.autoTurnSeconds }, { touching || list.isScrollInProgress }) }
     }
 
     fun shownText(l: Loaded) = ChapterText(l.paragraphs.map { ChineseText.rendered(it, script) }, ChineseText.rendered(l.chapter.title, script))

@@ -179,6 +179,35 @@ final class ComicOfflineReadingTests: XCTestCase {
         XCTAssertFalse(model.canLoadPrevious)
     }
 
+    /// Chapters of one short strip: several share the screen, and the renderer goes on asking
+    /// until it is full. Giving back the ones on it to keep to three left it never full, so
+    /// opening the book asked for every chapter it has, one after another, unread.
+    func test_regression_fb20261230a_aScreenOfShortChaptersFillsInsteadOfEatingTheBook() async throws {
+        let ids = (0..<40).map { "s\($0)" }
+        try env.repo.replaceCatalog(bookId: book.id, entries: ids.map {
+            (siteChapterId: $0, title: $0, url: "https://comic.test/\($0)")
+        })
+        for id in ids { try env.downloads.save(pages: [Data(id.utf8)], book: book, siteChapterId: id) }
+        let model = ComicReaderModel(book: book, env: env)
+        await model.start(at: .chapterStart("s10"))
+        for _ in 0..<6 { await model.loadNext() }
+        XCTAssertEqual(
+            model.loaded.map(\.chapter.index), Array(10...16),
+            "the chapters on the screen must stay while the ones below them arrive"
+        )
+
+        // Turning back: what the screen still needs below stays too.
+        for _ in 0..<4 { await model.loadPrevious() }
+        XCTAssertEqual(model.loaded.map(\.chapter.index), Array(6...16))
+
+        // Read past, they go: the window is still what keeps a long session in memory.
+        for index in 11...30 {
+            model.record(ComicPlace(chapterIndex: index, page: 0, fraction: 1))
+            await model.loadNext()
+        }
+        XCTAssertEqual(model.loaded.map(\.chapter.index), Array(26...36))
+    }
+
     /// A page read off the disk keeps no bytes, so while it is being decoded the only thing
     /// that says it is on its way is the decode itself.
     func testAPageBeingDecodedIsNotReadAgain() async throws {

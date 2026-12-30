@@ -77,19 +77,12 @@ class BookService(private val fetcher: WebFetcher) {
     suspend fun chapterImages(rule: SiteRule, url: String, siteChapterId: String): ExtractorScript.ComicImagesPayload {
         val script = ExtractorScript.comicImages(rule)
         val ready = ExtractorScript.comicImagesReady(rule)
-        val visited = HashSet<String>()
-        var whole: ExtractorScript.ComicImagesPayload? = null
-        var part: String? = url
-        while (part != null && visited.add(part)) {
-            val payload = fetcher.fetch(
+        return wholeChapter(url, siteChapterId, rule) { part ->
+            fetcher.fetch(
                 part, script, ExtractorScript.ComicImagesPayload.serializer(),
                 waitFor = rule.images?.waitFor, signIn = rule.signIn, readyWhen = ready,
             )
-            if (payload.imageURLs.isEmpty()) throw ServiceError.EmptyChapter()
-            whole = whole?.copy(imageURLs = joining(whole.imageURLs, payload.imageURLs)) ?: payload
-            part = nextPart(payload.nextPageURL, siteChapterId, rule)
         }
-        return checkNotNull(whole)
     }
 
     private suspend fun fetchParagraphs(rule: SiteRule, url: String): ChapterText {
@@ -135,6 +128,32 @@ class BookService(private val fetcher: WebFetcher) {
             }
         }
 
+        /** Reads the parts of a chapter through [read], from [url] to its end. */
+        suspend fun wholeChapter(
+            url: String, siteChapterId: String, rule: SiteRule,
+            read: suspend (String) -> ExtractorScript.ComicImagesPayload,
+        ): ExtractorScript.ComicImagesPayload {
+            val visited = HashSet<String>()
+            var whole: ExtractorScript.ComicImagesPayload? = null
+            var part: String? = url
+            var partsAddingNothing = 0
+            while (part != null && visited.add(part)) {
+                val payload = read(part)
+                if (payload.imageURLs.isEmpty()) throw ServiceError.EmptyChapter()
+                part = nextPart(payload.nextPageURL, siteChapterId, rule)
+                if (whole != null && addsNothing(payload.imageURLs, whole.imageURLs)) {
+                    // One may be a page served twice, with the rest behind it. Two in a row are
+                    // links going in circles under addresses that are new every time.
+                    partsAddingNothing += 1
+                    if (partsAddingNothing == 2) break
+                } else {
+                    partsAddingNothing = 0
+                    whole = whole?.copy(imageURLs = joining(whole.imageURLs, payload.imageURLs)) ?: payload
+                }
+            }
+            return checkNotNull(whole)
+        }
+
         /** The next part's address, or null when the link leads out of this chapter. */
         fun nextPart(link: String?, siteChapterId: String, rule: SiteRule): String? =
             link?.takeIf { rule.chapterId(it) == siteChapterId }
@@ -144,11 +163,15 @@ class BookService(private val fetcher: WebFetcher) {
          * repeating. Compared by path: each part may name a different mirror host.
          */
         fun joining(pages: List<String>, next: List<String>): List<String> {
-            fun paths(urls: List<String>) = urls.map { runCatching { URI(it).rawPath }.getOrNull() ?: it }
             val repeated = (minOf(pages.size, next.size) downTo 1)
                 .firstOrNull { paths(pages.takeLast(it)) == paths(next.take(it)) } ?: 0
             return pages + next.drop(repeated)
         }
+
+        /** Whether every page of a part has been read already. By path, for [joining]'s reason. */
+        fun addsNothing(next: List<String>, pages: List<String>): Boolean = paths(pages).toSet().containsAll(paths(next))
+
+        private fun paths(urls: List<String>) = urls.map { runCatching { URI(it).rawPath }.getOrNull() ?: it }
 
         /**
          * Applies a rule's `dropParagraphPatterns`. An unparseable pattern is skipped: a typo in

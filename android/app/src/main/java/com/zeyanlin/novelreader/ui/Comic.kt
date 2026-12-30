@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zeyanlin.novelreader.Refusal
 import com.zeyanlin.novelreader.data.Book
 import com.zeyanlin.novelreader.data.Chapter
@@ -192,6 +193,7 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
     // The text reader's three, for its reasons: a session's switch, a finger that holds the pages, a strip that lingers.
     var autoScrolling by remember { mutableStateOf(false) }
     val turnsPages = settings.autoAdvance == ReaderSettings.AutoAdvance.PAGES
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val advancing = autoScrolling && !(settings.controlsPause && chrome)
     var touching by remember { mutableStateOf(false) }
     var paceAskedAt by remember { mutableStateOf<Long?>(null) }
@@ -365,8 +367,10 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
     // Pages moving on their own, at a share of the window a second — the text reader's driver.
     LaunchedEffect(advancing, ready, turnsPages) {
         if (!advancing || !ready || turnsPages) return@LaunchedEffect
-        list.autoScroll({ settings.comicScrollPace * list.layoutInfo.viewportSize.height / 60 }, { touching })
-        autoScrolling = false
+        lifecycle.whileOnScreen {
+            list.autoScroll({ settings.comicScrollPace * list.layoutInfo.viewportSize.height / 60 }, { touching })
+            autoScrolling = false
+        }
     }
     LaunchedEffect(autoScrolling) { paceAskedAt = if (autoScrolling) System.currentTimeMillis() else null }
     LaunchedEffect(chrome) { if (chrome && autoScrolling) paceAskedAt = System.currentTimeMillis() }
@@ -414,7 +418,7 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
             }
         }
         clock.onRanAground = { autoScrolling = false }
-        clock.run({ settings.comicTurnSeconds }, { touching || list.isScrollInProgress })
+        lifecycle.whileOnScreen { clock.run({ settings.comicTurnSeconds }, { touching || list.isScrollInProgress }) }
     }
 
     /**

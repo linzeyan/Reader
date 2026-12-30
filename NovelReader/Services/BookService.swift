@@ -212,6 +212,7 @@ final class BookService {
         var title: String?
         var visited: Set<URL> = []
         var part: URL? = url
+        var partsAddingNothing = 0
         while let address = part, visited.insert(address).inserted {
             try Task.checkCancellation()
             let payload = try await fetcher.fetch(
@@ -221,9 +222,17 @@ final class BookService {
             let found = payload.imageURLs.compactMap { URL(string: $0) }
             // Any part, not only the first: half a chapter must not pass for a whole one.
             guard !found.isEmpty else { throw ServiceError.emptyChapter }
-            urls = Self.joining(urls, found)
             title = title ?? payload.title
             part = Self.nextPart(payload.nextPageURL, of: chapter.siteChapterId, rule: rule)
+            if Self.addsNothing(found, to: urls) {
+                // One may be a page served twice, with the rest behind it. Two in a row are
+                // links going in circles under addresses that are new every time.
+                partsAddingNothing += 1
+                if partsAddingNothing == 2 { break }
+            } else {
+                partsAddingNothing = 0
+                urls = Self.joining(urls, found)
+            }
         }
         // Same repair as the text path, and for the same reason: the catalog is
         // where a chapter is named, and some of these catalogs truncate their own
@@ -239,6 +248,12 @@ final class BookService {
     nonisolated static func nextPart(_ link: String?, of siteChapterId: String, rule: SiteRule) -> URL? {
         guard let link, rule.chapterId(inLinkText: link) == siteChapterId else { return nil }
         return URL(string: link)
+    }
+
+    /// Whether every page of a part has been read already. By path, for `joining`'s reason.
+    nonisolated static func addsNothing(_ next: [URL], to pages: [URL]) -> Bool {
+        let held = Set(pages.map { $0.path() })
+        return next.allSatisfy { held.contains($0.path()) }
     }
 
     /// Puts the next part's pages after the ones already read, dropping the pages it opens

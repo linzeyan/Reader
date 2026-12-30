@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 
 /// Every screen a reader spends time on, over the library `EngineStressTests` leaves
@@ -219,16 +220,146 @@ final class StressUITests: XCTestCase {
         }
     }
 
+    // MARK: - Moving on its own
+
+    private static let turning = [
+        "-reader.autoAdvance", "pages", "-reader.comicTurnInterval", "2", "-reader.controlsPause", "NO",
+    ]
+
+    func testCComicTurnsItself() {
+        launch(Self.turning, moving: true)
+        open(recent: "自動翻頁漫畫")
+        sleep(3)
+        toggleMoving("comic.autoScroll")
+        for minute in 1...5 { phase("comic-autoturn-\(minute)", settle: 60) {} }
+        shoot("comic-autoturn")
+        toggleMoving("comic.autoScroll")
+        phase("comic-autoturn-paused", settle: 15) {}
+        reportFetches("comic turns itself")
+    }
+
+    /// Without the monitor, whose own samples are most of an idle app's CPU.
+    func testDComicTurnInBackground() {
+        launch(Self.turning, monitored: false, moving: true)
+        open(recent: "自動翻頁漫畫")
+        sleep(3)
+        toggleMoving("comic.autoScroll")
+        usage("comic turns itself, foreground", seconds: 20)
+        toggleMoving("comic.autoScroll")
+        sleep(3)
+        usage("comic turn paused, foreground", seconds: 20)
+        toggleMoving("comic.autoScroll")
+        XCUIDevice.shared.press(.home)
+        usage("comic turn, first 10 s in background", seconds: 10)
+        usage("comic turn, background", seconds: 30)
+        app.activate()
+        sleep(3)
+        usage("comic turns itself, back from background", seconds: 20)
+        reportFetches("comic turn in background")
+    }
+
+    func testENovelScrollsItself() {
+        launch([
+            "-reader.mode", "scroll", "-reader.autoAdvance", "scroll", "-reader.autoScrollPace", "60",
+            "-reader.controlsPause", "NO",
+        ], moving: true)
+        open(recent: "中篇")
+        sleep(3)
+        toggleMoving("reader.autoScroll")
+        for minute in 1...5 { phase("novel-autoscroll-\(minute)", settle: 60) {} }
+        shoot("novel-autoscroll")
+        toggleMoving("reader.autoScroll")
+        phase("novel-autoscroll-paused", settle: 15) {}
+        reportFetches("novel scrolls itself")
+    }
+
+    func testFShortChapters() {
+        for (title, item) in [("短條漫畫", "comic"), ("短札", "novel"), ("一句", "one-line")] {
+            launch(["-reader.mode", "scroll", "-reader.pageTurn", "tap"], moving: true)
+            phase("short-\(item)-open", settle: 10) { open(recent: title) }
+            reportFetches("short \(item), opened and left alone")
+            for quarter in 1...4 { phase("short-\(item)-turns-\(quarter)") { turnPages(50) } }
+            shoot("short-\(item)")
+            phase("short-\(item)-idle", settle: 10) {}
+            reportFetches("short \(item), opened and 200 turns")
+            app.terminate()
+        }
+    }
+
+    /// Starts or stops the pages, and leaves the controls hidden.
+    private func toggleMoving(_ identifier: String) {
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let control = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        if !control.exists { middle.tap() }
+        XCTAssertTrue(control.waitForExistence(timeout: 10), "\(identifier) should be on the control bar")
+        control.tap()
+        middle.tap()
+        XCTAssertTrue(control.waitForNonExistence(timeout: 10))
+    }
+
+    private func shoot(_ name: String) {
+        let file = URL(fileURLWithPath: environment["STRESS_OUT"] ?? "").appendingPathComponent(name + ".png")
+        try? app.screenshot().pngRepresentation.write(to: file)
+    }
+
+    /// The chapters the reader loaded since the launch, off the trace the app keeps when asked.
+    /// Every number is one the reader's own `fetch idx=` lines carry.
+    private func reportFetches(_ name: String) {
+        sleep(1)
+        let lines = trace().components(separatedBy: "\n")
+        let start = lines.lastIndex { $0.contains(" boot ") } ?? 0
+        let fetched = lines[start...].compactMap { line in
+            line.range(of: "fetch idx=").flatMap { Int(line[$0.upperBound...].prefix(while: \.isNumber)) }
+        }
+        XCTAssertFalse(fetched.isEmpty, "the trace should say what was loaded")
+        record(["name": name + ", loads", "loads": fetched.count, "loads_repeated": fetched.count - Set(fetched).count,
+                "furthest": fetched.max() ?? 0])
+        try? lines[start...].joined(separator: "\n").write(
+            toFile: (environment["STRESS_OUT"] ?? "") + "/trace \(name).log", atomically: true, encoding: .utf8
+        )
+    }
+
+    private func trace() -> String {
+        let containers = (environment["SIMULATOR_SHARED_RESOURCES_DIRECTORY"] ?? "") + "/Containers/Data/Application"
+        let logs = ((try? FileManager.default.contentsOfDirectory(atPath: containers)) ?? [])
+            .map { containers + "/\($0)/Library/Application Support/Trace/trace.log" }
+        return logs.compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }.joined()
+    }
+
+    private func usage(_ name: String, seconds: UInt32) {
+        guard let before = AppUsage.now() else { return XCTFail("the app's process should be running") }
+        sleep(seconds)
+        guard let after = AppUsage.now() else { return XCTFail("the app's process should still be running") }
+        record(["name": name, "secs": seconds, "cpu_ms": ((after.cpu - before.cpu) * 1_000).rounded(),
+                "mb_begin": before.megabytes.rounded(), "mb_end": after.megabytes.rounded()])
+    }
+
+    private func record(_ fields: [String: Any]) {
+        guard var line = try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys) else { return }
+        line.append(0x0A)
+        let path = (environment["STRESS_OUT"] ?? "") + "/moving.jsonl"
+        if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+        let file = FileHandle(forWritingAtPath: path)
+        _ = try? file?.seekToEnd()
+        file?.write(line)
+    }
+
     // MARK: - Driving
 
-    private func launch(_ arguments: [String]) {
+    private func launch(_ arguments: [String], monitored: Bool = true, moving: Bool = false) {
         app = XCUIApplication()
         app.launchArguments = arguments + ["-library.recentReadingCount", "10"]
-        app.launchEnvironment = [
+        // Typed: a bare "10" reaches the settings as a string, which they read as no answer.
+        if moving {
+            app.launchArguments = arguments + [
+                "-library.recentReadingCount", "<integer>20</integer>", "-trace.isOn", "YES",
+            ]
+        }
+        if monitored { app.launchEnvironment = [
             "DYLD_INSERT_LIBRARIES": environment["STRESS_DYLIB"] ?? "",
             "STALLMON_OUT": (environment["STRESS_OUT"] ?? "") + "/stallmon.tsv",
             "STALLMON_APP": "NovelReader",
-        ]
+        ] }
         mark("launch-\(name.split(separator: " ").last?.dropLast() ?? "")", "begin")
         app.launch()
         sleep(3)
@@ -240,6 +371,7 @@ final class StressUITests: XCTestCase {
         app.openTab(.recent)
         let row = app.descendants(matching: .any).matching(identifier: "recent.book")
             .containing(.staticText, identifier: title).firstMatch
+        if !row.waitForExistence(timeout: 5) { for _ in 0..<4 where !(row.exists && row.isHittable) { app.swipeUp() } }
         XCTAssertTrue(row.waitForExistence(timeout: 20), "\(title) should be in the reading history")
         if tap { row.tap() }
         return row
@@ -286,5 +418,44 @@ final class StressUITests: XCTestCase {
 
     private func mark(_ name: String, _ edge: String) {
         marks?.write(Data("\(Date().timeIntervalSince1970)\t\(name)\t\(edge)\n".utf8))
+    }
+}
+
+/// The app's CPU seconds and footprint from outside it. A simulator's processes are the Mac's,
+/// so the runner may ask the kernel about the app; `libproc.h` is not in the iOS SDK.
+private struct AppUsage {
+    let cpu: Double
+    let megabytes: Double
+
+    private static func symbol<T>(_ name: String, as type: T.Type) -> T? {
+        dlsym(UnsafeMutableRawPointer(bitPattern: -2), name).map { unsafeBitCast($0, to: type) }
+    }
+
+    private static let app: () -> pid_t? = {
+        guard let list = symbol("proc_listallpids", as: (@convention(c) (UnsafeMutableRawPointer?, Int32) -> Int32).self),
+              let path = symbol("proc_pidpath", as: (@convention(c) (pid_t, UnsafeMutableRawPointer, UInt32) -> Int32).self),
+              let device = ProcessInfo.processInfo.environment["SIMULATOR_UDID"]
+        else { return nil }
+        var pids = [pid_t](repeating: 0, count: 20_000)
+        let count = Int(list(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
+        return pids.prefix(max(0, count)).first { pid in
+            var buffer = [CChar](repeating: 0, count: 4_096)
+            guard path(pid, &buffer, UInt32(buffer.count)) > 0 else { return false }
+            let file = String(cString: buffer)
+            return file.contains(device) && file.hasSuffix("/NovelReader.app/NovelReader")
+        }
+    }
+
+    static func now() -> AppUsage? {
+        guard let pid = app(),
+              let usage = symbol("proc_pid_rusage", as: (@convention(c) (pid_t, Int32, UnsafeMutableRawPointer) -> Int32).self)
+        else { return nil }
+        // rusage_info_v4: a 16-byte uuid, then 64-bit fields; user and system time are Mach ticks.
+        var fields = [UInt64](repeating: 0, count: 64)
+        guard usage(pid, 4, &fields) == 0 else { return nil }
+        var base = mach_timebase_info_data_t()
+        mach_timebase_info(&base)
+        let seconds = Double(fields[2] + fields[3]) * Double(base.numer) / Double(base.denom) / 1_000_000_000
+        return AppUsage(cpu: seconds, megabytes: Double(fields[9]) / 1_048_576)
     }
 }

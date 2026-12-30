@@ -104,6 +104,11 @@ final class ComicReaderModel {
     /// because a comic chapter is not paragraphs — it is 5–20MB of compressed pages, and
     /// an unbounded history is the fastest way to have iOS take the app away mid-read.
     private static let windowSize = 3
+    /// How far from the chapter being read the renderer last had to ask for more. Chapters
+    /// shorter than the screen put many of them on it at once, and dropping one that is still
+    /// needed only makes the renderer ask for it, or for the one after it, again.
+    @ObservationIgnored private var neededAhead = 0
+    @ObservationIgnored private var neededBehind = 0
 
     init(book: Book, env: AppEnvironment) {
         self.book = book
@@ -141,6 +146,8 @@ final class ComicReaderModel {
         error = nil
         currentChapterIndex = index
         currentPage = page
+        neededAhead = 0
+        neededBehind = 0
         // Stated before the chapter can possibly have arrived. The renderer applies it
         // the moment a column with that index exists, which is where most landings
         // actually happen.
@@ -169,6 +176,7 @@ final class ComicReaderModel {
         guard !isLoading, let last = loaded.last else { return }
         let next = last.chapter.index + 1
         guard chapters.indices.contains(next) else { return }
+        neededAhead = next - currentChapterIndex
         let mine = generation
         guard let chapter = await fetch(chapters[next], generation: mine) else { return }
         guard mine == generation, loaded.last?.chapter.index == next - 1 else { return }
@@ -187,6 +195,7 @@ final class ComicReaderModel {
         guard !isLoading, pendingPrevious == nil, let first = loaded.first else { return }
         let previous = first.chapter.index - 1
         guard chapters.indices.contains(previous) else { return }
+        neededBehind = currentChapterIndex - previous
         let mine = generation
         guard let chapter = await fetch(chapters[previous], generation: mine) else { return }
         guard mine == generation, loaded.first?.chapter.index == previous + 1 else { return }
@@ -396,13 +405,13 @@ final class ComicReaderModel {
 
     /// Drops chapters the reader has left behind, keeping the window bounded.
     private func trimBehind() {
-        guard loaded.count > Self.windowSize else { return }
-        loaded.removeFirst(loaded.count - Self.windowSize)
+        let spare = loaded.prefix { $0.chapter.index < currentChapterIndex - neededBehind }.count
+        loaded.removeFirst(min(spare, max(0, loaded.count - Self.windowSize)))
     }
 
     private func trimAhead() {
-        guard loaded.count > Self.windowSize else { return }
-        loaded.removeLast(loaded.count - Self.windowSize)
+        let spare = loaded.reversed().prefix { $0.chapter.index > currentChapterIndex + neededAhead }.count
+        loaded.removeLast(min(spare, max(0, loaded.count - Self.windowSize)))
     }
 
     /// Everything but the chapter on screen. What a memory warning asks for — the

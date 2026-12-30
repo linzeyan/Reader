@@ -46,6 +46,9 @@ final class ComicScrollView: UIScrollView {
     private var pool: [ComicPageView] = []
     private var lastOffset: CGFloat = 0
     private var lastWidth: CGFloat = 0
+    /// Where an animated scroll is on its way to, in the reader's coordinates. Moving the
+    /// content under one ends it wherever it has got to, so `shift` sends it on again.
+    private var travellingTo: CGFloat?
 
     /// Whether the last movement carried the reader towards the front of the book.
     private(set) var isMovingUp = false
@@ -211,17 +214,23 @@ final class ComicScrollView: UIScrollView {
     /// The whole payoff of the column stack, and it matters more here than it does for
     /// text: a comic column is built on estimates and corrected as images arrive, so
     /// this runs tens of times per chapter rather than once per insert.
-    func shift(by amount: CGFloat) {
+    ///
+    /// - Parameter before: where the reader was, for a caller that has already made the
+    ///   content shorter: the offset may have been clamped to it since.
+    func shift(by amount: CGFloat, from before: CGFloat? = nil) {
         guard amount != 0 else { return }
-        setContentOffset(
-            CGPoint(x: contentOffset.x, y: contentOffset.y + amount * zoomScale), animated: false
-        )
-        lastOffset = contentOffset.y
+        let destination = travellingTo
+        let y = ((before ?? readingOffset) + amount) * zoomScale
+        // Said first, or a shift upwards is read as the reader turning back.
+        lastOffset = y
+        setContentOffset(CGPoint(x: contentOffset.x, y: y), animated: false)
+        if let destination { setReadingOffset(destination + amount, animated: true) }
     }
 
     func setReadingOffset(_ y: CGFloat, animated: Bool) {
         let maximum = max(0, contentSize.height - bounds.height)
         let landed = min(max(y * zoomScale, 0), maximum)
+        travellingTo = animated && landed != contentOffset.y ? landed / zoomScale : nil
         setContentOffset(CGPoint(x: contentOffset.x, y: landed), animated: animated)
     }
 
@@ -426,7 +435,12 @@ extension ComicScrollView: UIScrollViewDelegate {
         coordinator?.scrolled()
     }
 
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        travellingTo = nil
+    }
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        travellingTo = nil
         // The safety net. A magnification that somehow never reported its end would
         // otherwise leave the reader in a book that never loads its next chapter, and
         // a finger dragging the page is a magnification that is over whatever WebKit
