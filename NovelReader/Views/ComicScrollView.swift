@@ -49,6 +49,8 @@ final class ComicScrollView: UIScrollView {
     /// Where an animated scroll is on its way to, in the reader's coordinates. Moving the
     /// content under one ends it wherever it has got to, so `shift` sends it on again.
     private var travellingTo: CGFloat?
+    /// Whether one is being set off, which ends the one it takes the place of.
+    private var isSettingOff = false
 
     /// Whether the last movement carried the reader towards the front of the book.
     private(set) var isMovingUp = false
@@ -95,6 +97,8 @@ final class ComicScrollView: UIScrollView {
     /// the only space the coordinator ever speaks. Dividing here is what keeps zoom out
     /// of every piece of arithmetic that follows.
     var readingOffset: CGFloat { contentOffset.y / zoomScale }
+    /// The same once the page has stopped moving: what the next turn counts from.
+    var standing: CGFloat { travellingTo ?? readingOffset }
     /// How much of the content the screen holds — less of it the further in they zoom.
     var visibleHeight: CGFloat { bounds.height / zoomScale }
     /// Pages are drawn edge to edge. A comic page carries its own margins inside the
@@ -223,15 +227,26 @@ final class ComicScrollView: UIScrollView {
         let y = ((before ?? readingOffset) + amount) * zoomScale
         // Said first, or a shift upwards is read as the reader turning back.
         lastOffset = y
-        setContentOffset(CGPoint(x: contentOffset.x, y: y), animated: false)
+        place(CGPoint(x: contentOffset.x, y: y), animated: false)
         if let destination { setReadingOffset(destination + amount, animated: true) }
+    }
+
+    /// `setContentOffset`, with the end of the scroll it takes the place of told from others.
+    private func place(_ offset: CGPoint, animated: Bool) {
+        isSettingOff = true
+        setContentOffset(offset, animated: animated)
+        isSettingOff = false
     }
 
     func setReadingOffset(_ y: CGFloat, animated: Bool) {
         let maximum = max(0, contentSize.height - bounds.height)
         let landed = min(max(y * zoomScale, 0), maximum)
         travellingTo = animated && landed != contentOffset.y ? landed / zoomScale : nil
-        setContentOffset(CGPoint(x: contentOffset.x, y: landed), animated: animated)
+        place(CGPoint(x: contentOffset.x, y: landed), animated: animated)
+    }
+
+    private func stopTravelling() {
+        if travellingTo != nil { setReadingOffset(readingOffset, animated: false) }
     }
 
     var hasMoreBelow: Bool { contentOffset.y + bounds.height < contentSize.height - 0.5 }
@@ -338,7 +353,7 @@ final class ComicScrollView: UIScrollView {
         coordinator?.magnificationBegan()
         let target: CGRect
         if zoomScale == minimumZoomScale {
-            offsetBeforeZoom = readingOffset
+            offsetBeforeZoom = standing
             let point = gesture.location(in: content)
             let size = CGSize(
                 width: bounds.width / Self.doubleTapZoom,
@@ -356,6 +371,7 @@ final class ComicScrollView: UIScrollView {
             )
             offsetBeforeZoom = nil
         }
+        stopTravelling()
         // Driven by hand rather than through `zoom(to:animated: true)`, for one thing that
         // call cannot give: a completion that means the reader has stopped seeing movement.
         //
@@ -399,6 +415,7 @@ extension ComicScrollView: UIScrollViewDelegate {
 
     func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
         isMagnifying = true
+        stopTravelling()
         coordinator?.magnificationBegan()
         // A pinch is not half of a toggle: whatever the reader does with their fingers from
         // here is where they meant to be. The double tap's own animation reports its
@@ -436,11 +453,21 @@ extension ComicScrollView: UIScrollViewDelegate {
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        if let travellingTo, abs(readingOffset - travellingTo) > 1 {
+            if isSettingOff { return }
+            // Ended by a finger touching down, which has yet to say what it wants. Sent on once
+            // UIKit is done with the end of this one.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let destination = self.travellingTo else { return }
+                setReadingOffset(destination, animated: true)
+            }
+            return
+        }
         travellingTo = nil
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        travellingTo = nil
+        stopTravelling()
         // The safety net. A magnification that somehow never reported its end would
         // otherwise leave the reader in a book that never loads its next chapter, and
         // a finger dragging the page is a magnification that is over whatever WebKit

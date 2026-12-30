@@ -1,5 +1,6 @@
 package com.zeyanlin.novelreader.services
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -418,6 +419,7 @@ class SpeechReader(private val context: Context, private val fail: (String) -> U
     }
 
     /** The session's state and the notification, for the lock screen, the shade and a car's dashboard. */
+    @SuppressLint("NotificationPermission")
     private fun publish() {
         val book = book ?: return
         if (putDown) return

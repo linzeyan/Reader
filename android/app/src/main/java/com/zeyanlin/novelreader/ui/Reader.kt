@@ -220,6 +220,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
+    val slide = remember { PageSlide(list) }
     val layouts = remember { HashMap<String, TextLayoutResult>() }
     val loaded = remember { mutableStateListOf<Loaded>() }
     val entries by remember { derivedStateOf { loaded.flatMap { l -> listOf(TitleEntry(l)) + l.paragraphs.indices.map { ParagraphEntry(l, it) } } } }
@@ -315,6 +316,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
         val b = book ?: return
         picked = null
         write(position)
+        slide.stop()
         // Paged, a chapter already read ahead opens at once: there is no column to rebuild.
         // Nor one to read the place from: `ready` stays false while paged, or the switch back
         // to scrolling hands the stale column's top line to the progress effect as the place.
@@ -645,6 +647,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
         val lineTop = layouts[key]?.let { it.getLineTop(it.getLineForOffset(minOf(s.range.start, it.layoutInput.text.length))) } ?: 0f
         val item = info.visibleItemsInfo.firstOrNull { it.key == key }
         if (item == null) {
+            slide.stop()
             list.scrollToItem(index)
             list.scrollBy(lineTop - viewport / 3)
         } else {
@@ -720,6 +723,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
     }
 
     suspend fun turn(forward: Boolean) {
+        slide.land()
         if (!forward && !list.canScrollBackward) pulledAtTop = true
         val info = list.layoutInfo
         val viewport = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
@@ -735,7 +739,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
             val toBottom = (first.offset + first.size - viewport)
             if (toBottom > -viewport / 4) -viewport else max(toBottom, -viewport)
         }
-        list.animateScrollBy(delta)
+        slide.by(delta)
     }
 
     // Untrimmed: TextKit leaves the line spacing under a paragraph's last line too, and
@@ -772,7 +776,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
     LaunchedEffect(advancing, ready, turnsPages) {
         if (!advancing || !ready || turnsPages) return@LaunchedEffect
         lifecycle.whileOnScreen {
-            list.autoScroll({ settings.autoScrollPace * lineHeight / 60 }, { touching })
+            list.autoScroll({ settings.autoScrollPace * lineHeight / 60 }, { touching || slide.isMoving })
             autoScrolling = false
         }
     }
@@ -788,7 +792,7 @@ private fun Reader(bookId: String, startChapter: String?, startParagraph: Int?, 
             }
         }
         clock.onRanAground = { autoScrolling = false }
-        lifecycle.whileOnScreen { clock.run({ settings.autoTurnSeconds }, { touching || list.isScrollInProgress }) }
+        lifecycle.whileOnScreen { clock.run({ settings.autoTurnSeconds }, { touching || list.isScrollInProgress || slide.isMoving }) }
     }
 
     fun shownText(l: Loaded) = ChapterText(l.paragraphs.map { ChineseText.rendered(it, script) }, ChineseText.rendered(l.chapter.title, script))

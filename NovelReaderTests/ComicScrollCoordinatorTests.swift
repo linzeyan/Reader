@@ -169,4 +169,79 @@ final class ComicScrollCoordinatorTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(900))
         XCTAssertEqual(view.readingOffset, before + turn - gone, accuracy: 1)
     }
+
+    /// Tapped again while the page was still sliding, the reader got the rest of that slide
+    /// and not the page: the next one was counted from wherever the last had got to.
+    func test_regression_fb20261230g_pagesAskedForWhileOneSlidesAreAllTurned() async throws {
+        coordinator.update(with: pages(8, 8))
+        for _ in 0..<5 {
+            coordinator.turnPage(.next)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(view.readingOffset, turn * 5, accuracy: 1, "five taps are five pages")
+
+        coordinator.turnPage(.next)
+        try await Task.sleep(for: .milliseconds(100))
+        coordinator.turnPage(.previous)
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(view.readingOffset, turn * 5, accuracy: 1, "on and back is where it was")
+    }
+
+    func test_regression_fb20261230g_aChapterLetGoBetweenTapsCostsNoPage() async throws {
+        coordinator.update(with: pages(5, 5, 5, 5))
+        let gone = try XCTUnwrap(coordinator.placed.first).height + ComicScrollCoordinator.chapterGap
+        let before = coordinator.placed[2].top + 100
+        view.setReadingOffset(before, animated: false)
+
+        coordinator.turnPage(.next)
+        try await Task.sleep(for: .milliseconds(60))
+        coordinator.update(with: pages(5, 5, 5))
+        try await Task.sleep(for: .milliseconds(60))
+        coordinator.turnPage(.next)
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(view.readingOffset, before - gone + turn * 2, accuracy: 1)
+    }
+
+    /// UIKit ends a scroll in the air the moment a finger touches down, before the finger has
+    /// said what it wants. Only a drag means that the page should stop.
+    func testATouchLetsThePageGoOnAndADragStopsIt() async throws {
+        coordinator.update(with: pages(8, 8))
+        coordinator.turnPage(.next)
+        try await Task.sleep(for: .milliseconds(60))
+        touchDown()
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(view.readingOffset, turn, accuracy: 1)
+
+        coordinator.turnPage(.next)
+        try await Task.sleep(for: .milliseconds(60))
+        touchDown()
+        try await Task.sleep(for: .milliseconds(60))
+        view.scrollViewWillBeginDragging(view)
+        let stopped = view.readingOffset
+        XCTAssertLessThan(stopped, turn * 2)
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(view.readingOffset, stopped, accuracy: 1)
+        view.scrollViewDidEndDragging(view, willDecelerate: false)
+        coordinator.turnPage(.next)
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(view.readingOffset, stopped + turn, accuracy: 1)
+    }
+
+    private func touchDown() {
+        view.setContentOffset(CGPoint(x: 0, y: view.contentOffset.y + 1), animated: false)
+    }
+
+    /// Magnifying takes the page wherever it has got to, and that is where the next turn starts.
+    func testAPageMagnifiedOnItsWayIsNoLongerOnItsWay() async throws {
+        coordinator.update(with: pages(8))
+        coordinator.turnPage(.next)
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertNotEqual(view.standing, view.readingOffset, "the page is on its way")
+        view.scrollViewWillBeginZooming(view, with: nil)
+        let stopped = view.readingOffset
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(view.readingOffset, stopped, accuracy: 1)
+        XCTAssertEqual(view.standing, view.readingOffset)
+    }
 }

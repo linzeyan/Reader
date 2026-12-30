@@ -834,7 +834,8 @@ final class ReaderScrollCoordinator {
         )
     }
 
-    /// The paragraphs with any part on screen, in the shape `ReaderTapZone` reads.
+    /// The paragraphs with any part on screen once the page has stopped moving, in the
+    /// shape `ReaderTapZone` reads.
     ///
     /// Same value, same rules, computed instead of collected: this used to be a
     /// `GeometryReader` behind every realized row feeding a preference tree on every
@@ -842,7 +843,7 @@ final class ReaderScrollCoordinator {
     /// where a finger landed, and it was never the thing that was slow.
     func visibleParagraphs() -> [ReaderTapZone.VisibleParagraph] {
         guard let view else { return [] }
-        let top = view.readingOffset
+        let top = view.standing
         let bottom = top + view.visibleHeight
         var result: [ReaderTapZone.VisibleParagraph] = []
         for chapter in placed where chapter.bottom > top && chapter.top < bottom {
@@ -865,7 +866,7 @@ final class ReaderScrollCoordinator {
         // that fetches the chapter above waits for upward movement, and here nothing
         // moves. The tap is itself that intent, so it asks directly; the next tap has
         // somewhere to go.
-        if zone == .previous, view.readingOffset <= 0 { config.onNeedsPrevious() }
+        if zone == .previous, view.standing <= 0 { config.onNeedsPrevious() }
         let began = CACurrentMediaTime()
         guard let destination = pageTurnDestination(zone) else {
             // A turn that decided there was nowhere to go. Worth a line of its own: the
@@ -921,7 +922,7 @@ final class ReaderScrollCoordinator {
     /// Both endings are the same answer to the only question anyone asks: there is no
     /// longer an offset in the air that was computed against a stack which may since have
     /// changed. Idempotent, because the two ways a turn can end are not exclusive — a
-    /// finger landing mid-animation cancels it *and* reports itself.
+    /// finger dragging mid-animation cancels it *and* reports itself.
     func turnLanded() {
         config?.onTurning(false)
     }
@@ -964,11 +965,11 @@ final class ReaderScrollCoordinator {
     /// screenful of it is what going on has always meant.
     func pageTurnDestination(_ zone: ReaderTapZone.Zone) -> CGFloat? {
         guard let view, var destination = aimedTurn(zone, in: view) else { return nil }
-        if abs(destination - view.readingOffset) <= Self.visibleTurn {
-            destination = view.readingOffset
+        if abs(destination - view.standing) <= Self.visibleTurn {
+            destination = view.standing
                 + (zone == .next ? view.visibleHeight : -view.visibleHeight)
         }
-        let travel = view.clamped(destination) - view.readingOffset
+        let travel = view.clamped(destination) - view.standing
         return (zone == .next ? travel : -travel) > Self.visibleTurn ? destination : nil
     }
 

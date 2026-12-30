@@ -575,6 +575,95 @@ final class ReaderScrollCoordinatorTests: XCTestCase {
         )
     }
 
+    /// A page asked for while the last one is still sliding is the page after that one. Counted
+    /// from wherever the slide had got to, quick taps came out short of the slow ones.
+    func test_regression_fb20261230g_quickTapsEndWhereSlowOnesDo() async throws {
+        var inTheAir = false
+        try await show(
+            [chapter(1, paragraphs: 60), chapter(2, paragraphs: 60)], onTurning: { inTheAir = $0 }
+        )
+        var places: [CGFloat] = [view.readingOffset]
+        for _ in 0..<5 {
+            let next = try XCTUnwrap(coordinator.pageTurnDestination(.next))
+            view.setReadingOffset(next, animated: false)
+            places.append(view.readingOffset)
+        }
+        let back = try XCTUnwrap(coordinator.pageTurnDestination(.previous))
+        view.setReadingOffset(places[0], animated: false)
+
+        let host = UIWindow(frame: window)
+        host.addSubview(view)
+        host.isHidden = false
+        defer { host.isHidden = true }
+        for _ in 0..<5 {
+            coordinator.turnPage(.next)
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertTrue(inTheAir, "a chapter let go now would move the page under the turn")
+        }
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(view.readingOffset, places[5], accuracy: 1, "five taps are five pages")
+        XCTAssertFalse(inTheAir)
+
+        view.setReadingOffset(places[4], animated: false)
+        coordinator.turnPage(.next)
+        try await Task.sleep(for: .milliseconds(100))
+        coordinator.turnPage(.previous)
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(view.readingOffset, back, accuracy: 1, "and back is one page back from the fifth")
+    }
+
+    /// UIKit ends a scroll in the air the moment a finger touches down, before the finger has
+    /// said what it wants. Only a drag means that the page should stop, and whichever way the
+    /// turn ends, the window has to be free to be trimmed again.
+    func testATouchLetsThePageGoOnAndADragStopsIt() async throws {
+        var inTheAir = false
+        try await show([chapter(1, paragraphs: 60)], onTurning: { inTheAir = $0 })
+        let host = UIWindow(frame: window)
+        host.addSubview(view)
+        host.isHidden = false
+        defer { host.isHidden = true }
+        let aimed = try XCTUnwrap(coordinator.pageTurnDestination(.next))
+        coordinator.turnPage(.next)
+        try await Task.sleep(for: .milliseconds(60))
+        view.setContentOffset(CGPoint(x: 0, y: view.contentOffset.y + 1), animated: false)
+        XCTAssertTrue(inTheAir, "the page still has a way to go")
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(view.readingOffset, aimed, accuracy: 1)
+        XCTAssertFalse(inTheAir)
+
+        coordinator.turnPage(.next)
+        try await Task.sleep(for: .milliseconds(60))
+        view.setContentOffset(CGPoint(x: 0, y: view.contentOffset.y + 1), animated: false)
+        try await Task.sleep(for: .milliseconds(60))
+        view.scrollViewWillBeginDragging(view)
+        let stopped = view.readingOffset
+        XCTAssertFalse(inTheAir)
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(view.readingOffset, stopped, accuracy: 1)
+        XCTAssertEqual(view.standing, view.readingOffset)
+    }
+
+    /// A chapter put in above before the turn can finish laying out in the middle of it, and
+    /// everything the turn was aimed at moves down by its height.
+    func testAChapterLaidOutAboveATurnTakesItsDestinationWithIt() async throws {
+        var inTheAir = false
+        try await show([chapter(2, paragraphs: 60)])
+        let aimed = try XCTUnwrap(coordinator.pageTurnDestination(.next))
+        let host = UIWindow(frame: window)
+        host.addSubview(view)
+        host.isHidden = false
+        defer { host.isHidden = true }
+
+        let both = [chapter(1, paragraphs: 60), chapter(2, paragraphs: 60)]
+        coordinator.update(with: text(both, onTurning: { inTheAir = $0 }))
+        XCTAssertEqual(coordinator.placed.count, 1, "the one above is still being laid out")
+        coordinator.turnPage(.next)
+        try await show(both, onTurning: { inTheAir = $0 })
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(view.readingOffset, aimed + coordinator.placed[1].top, accuracy: 1)
+        XCTAssertFalse(inTheAir)
+    }
+
     /// A turn lands on the paragraph it aimed at in the chapter it aimed into — not on the
     /// same paragraph number in some other loaded chapter.
     ///

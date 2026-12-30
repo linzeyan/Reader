@@ -48,6 +48,10 @@ final class ReaderTextScrollView: UIScrollView {
     private lazy var grips = SelectionGrips(host: self)
     private var lastOffset: CGFloat = 0
     private var lastWidth: CGFloat = 0
+    /// Where an animated scroll is on its way to.
+    private var travellingTo: CGFloat?
+    /// Whether one is being set off, which ends the one it takes the place of.
+    private var isSettingOff = false
 
     /// Whether the last movement carried the reader towards the front of the book.
     private(set) var isMovingUp = false
@@ -68,6 +72,9 @@ final class ReaderTextScrollView: UIScrollView {
     /// Where the top of the window sits in the content. The reading position, exactly,
     /// with no container to ask and nothing to correct for.
     var readingOffset: CGFloat { contentOffset.y }
+
+    /// The same once the page has stopped moving: what the next turn counts from.
+    var standing: CGFloat { travellingTo ?? readingOffset }
 
     var visibleHeight: CGFloat { bounds.height }
 
@@ -168,8 +175,10 @@ final class ReaderTextScrollView: UIScrollView {
     /// tall the rows it had just built were.
     func shift(by amount: CGFloat) {
         guard amount != 0 else { return }
-        setContentOffset(CGPoint(x: 0, y: contentOffset.y + amount), animated: false)
+        let destination = travellingTo
+        place(CGPoint(x: 0, y: contentOffset.y + amount), animated: false)
         lastOffset = contentOffset.y
+        if let destination { setReadingOffset(destination + amount, animated: true) }
     }
 
     /// The nearest offset the content can actually be shown at. Public because the
@@ -180,8 +189,17 @@ final class ReaderTextScrollView: UIScrollView {
         min(max(y, 0), max(0, contentSize.height - bounds.height))
     }
 
+    /// `setContentOffset`, with the end of the scroll it takes the place of told from others.
+    private func place(_ offset: CGPoint, animated: Bool) {
+        isSettingOff = true
+        setContentOffset(offset, animated: animated)
+        isSettingOff = false
+    }
+
     func setReadingOffset(_ y: CGFloat, animated: Bool) {
-        setContentOffset(CGPoint(x: 0, y: clamped(y)), animated: animated)
+        let landed = clamped(y)
+        travellingTo = animated && landed != contentOffset.y ? landed : nil
+        place(CGPoint(x: 0, y: landed), animated: animated)
     }
 
     func apply(palette: ReaderPalette) {
@@ -247,10 +265,10 @@ extension ReaderTextScrollView: UIScrollViewDelegate {
     // `DragGesture` watching every touch to find it out.
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         coordinator?.handleTouch(down: true)
-        // A finger taking the page away from a running turn cancels that animation
-        // outright, and a cancelled one never reports itself as finished. Left unsaid,
-        // the turn would be held to be in the air for the rest of the session and
-        // nothing would ever trim the window again.
+        if travellingTo != nil { setReadingOffset(readingOffset, animated: false) }
+        // A turn that the touch had ended and that was not sent on yet has no end left to
+        // report. Left unsaid, it would be held to be in the air for the rest of the
+        // session and nothing would ever trim the window again.
         coordinator?.turnLanded()
     }
 
@@ -270,6 +288,18 @@ extension ReaderTextScrollView: UIScrollViewDelegate {
     /// absolute offset put into the air that nothing ever reported the landing of. See
     /// `ReaderScrollCoordinator.turnLanded`.
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        if let travellingTo, abs(contentOffset.y - travellingTo) > 1 {
+            if isSettingOff { return }
+            // Ended by a finger touching down, which has yet to say what it wants. Sent on once
+            // UIKit is done with the end of this one.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let destination = self.travellingTo else { return }
+                setReadingOffset(destination, animated: true)
+                if self.travellingTo == nil { coordinator?.turnLanded() }
+            }
+            return
+        }
+        travellingTo = nil
         coordinator?.turnLanded()
     }
 }

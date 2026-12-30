@@ -562,12 +562,13 @@ final class ComicScrollCoordinator {
         // `handleTap`: a tap on the middle band only shows the controls, and someone
         // checking which page they are on has not asked to be moved.
         pendingLanding = nil
-        if zone == .previous, view.readingOffset <= 0 { config.onNeedsPrevious() }
+        let standing = view.standing
+        if zone == .previous, standing <= 0 { config.onNeedsPrevious() }
         let step = view.visibleHeight - min(view.visibleHeight * 0.12, 64)
         switch zone {
-        case .next where !view.hasMoreBelow: break
-        case .next: view.setReadingOffset(view.readingOffset + step, animated: true)
-        case .previous: view.setReadingOffset(view.readingOffset - step, animated: true)
+        case .next where standing == view.readingOffset && !view.hasMoreBelow: break
+        case .next: view.setReadingOffset(standing + step, animated: true)
+        case .previous: view.setReadingOffset(standing - step, animated: true)
         case .controls: break
         }
     }

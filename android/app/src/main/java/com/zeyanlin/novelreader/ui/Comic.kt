@@ -14,7 +14,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -175,6 +174,7 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
     val look = Look(settings, layer)
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
+    val slide = remember { PageSlide(list) }
     val loaded = remember { mutableStateListOf<ComicChapter>() }
     val entries by remember { derivedStateOf { loaded.flatMap { c -> c.pages.map { c to it } } } }
     var book by remember { mutableStateOf<Book?>(null) }
@@ -229,6 +229,7 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
     fun jump(to: ComicLanding) {
         val b = book ?: return
         write(place)
+        slide.stop()
         landing = to
         zoomedFrom = null
         ready = false
@@ -368,7 +369,7 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
     LaunchedEffect(advancing, ready, turnsPages) {
         if (!advancing || !ready || turnsPages) return@LaunchedEffect
         lifecycle.whileOnScreen {
-            list.autoScroll({ settings.comicScrollPace * list.layoutInfo.viewportSize.height / 60 }, { touching })
+            list.autoScroll({ settings.comicScrollPace * list.layoutInfo.viewportSize.height / 60 }, { touching || slide.isMoving })
             autoScrolling = false
         }
     }
@@ -400,11 +401,12 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
     val sliver = with(LocalDensity.current) { 64.dp.toPx() }
     suspend fun turn(forward: Boolean) {
         zoomedFrom = null
+        slide.land()
         val info = list.layoutInfo
         val viewport = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
         if (!forward && !list.canScrollBackward) pulledAtTop = true
         val step = viewport - min(viewport * 0.12f, sliver)
-        list.animateScrollBy(if (forward) step else -step)
+        slide.by(if (forward) step else -step)
     }
 
     LaunchedEffect(advancing, ready, turnsPages) {
@@ -418,7 +420,7 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
             }
         }
         clock.onRanAground = { autoScrolling = false }
-        lifecycle.whileOnScreen { clock.run({ settings.comicTurnSeconds }, { touching || list.isScrollInProgress }) }
+        lifecycle.whileOnScreen { clock.run({ settings.comicTurnSeconds }, { touching || list.isScrollInProgress || slide.isMoving }) }
     }
 
     /**
@@ -428,6 +430,7 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
      */
     suspend fun doubleTap(at: Offset, size: IntSize) {
         fling?.cancel()
+        slide.land()
         val from = zoom
         val back = zoomedFrom
         val top = list.layoutInfo.visibleItemsInfo.firstOrNull()?.key to list.firstVisibleItemScrollOffset
@@ -463,6 +466,7 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
                             event.changes.forEach { it.consume() }
                             val from = event.calculateCentroid(useCurrent = false)
                             if (from.isUnspecified) continue
+                            slide.stop()
                             val (to, scroll) = zoom.pinched(event.calculateZoom(), from, event.calculateCentroid(), size.width.toFloat())
                             list.dispatchRawDelta(scroll)
                             zoom = to
@@ -508,6 +512,7 @@ private fun ComicReader(bookId: String, startChapter: String?, startPage: Int?) 
                     detectDragGestures(
                         onDragStart = {
                             tracker.resetTracking()
+                            slide.stop()
                             zoomedFrom = null
                         },
                         onDragEnd = {
