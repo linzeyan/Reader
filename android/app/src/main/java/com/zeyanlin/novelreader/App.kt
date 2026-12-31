@@ -727,24 +727,24 @@ class App : Application() {
     /** Set when a page is shared from another app; the shelf opens its add sheet on the run. */
     val showAdditions = MutableStateFlow(false)
 
+    internal val sharedPages = SharedPages { add(it) }
+
     /**
-     * A page another app shared — the iOS share extension and `LibraryView.consumeSharedAddress`: added,
-     * and the add sheet opened on it, so the reader sees it arrive or why it did not. As a [AddKind.BOOK]
-     * whatever shelf is up: a page picked in a browser says nothing of the shelf it was meant for, and
-     * that kind works out for itself whether it is a novel, a comic or a feed. Text with no address in it
-     * is answered, not ignored: the app sits in every text share sheet, and a share that did nothing would
-     * read as a broken one.
+     * A page another app shared. Unlike the iOS share extension this is reachable by any app's intent
+     * without the reader choosing 書房, so it is held until they confirm ([confirmShare]). Text with no
+     * address in it is answered, not ignored: the app sits in every text share sheet, and a share that
+     * did nothing would read as a broken one.
      */
     fun share(text: String) {
-        val address = webAddress(text)
-        if (address == null) {
-            banner.value = "分享的內容裡沒有網頁網址。"
-            return
-        }
-        if (!add(listOf(address), AddKind.BOOK)) {
-            banner.value = "已經有一批正在加入，請等它完成後再試。"
-            return
-        }
+        if (!sharedPages.offer(text)) banner.value = "分享的內容裡沒有網頁網址。"
+    }
+
+    /**
+     * Added as a [AddKind.BOOK] whatever shelf is up: a page picked in a browser says nothing of the
+     * shelf it was meant for, and that kind works out for itself whether it is a novel, a comic or a feed.
+     */
+    fun confirmShare() {
+        if (!sharedPages.confirm()) return
         showShelf.value = true
         showAdditions.value = true
     }
@@ -907,4 +907,27 @@ fun describe(error: Throwable): String = when (error) {
     is BookService.ServiceError.EmptyChapter -> "讀不到章節內容。"
     is BookService.ServiceError.Refused -> "網站暫時拒絕請求，請稍後再試。"
     else -> error.message ?: error.javaClass.simpleName
+}
+
+/** Pages other apps shared, waiting for the reader's yes. [add] answers false while it cannot take them. */
+internal class SharedPages(private val add: (List<String>) -> Boolean) {
+    val pending = MutableStateFlow<List<String>>(emptyList())
+
+    /** False when [text] has no web address in it. */
+    fun offer(text: String): Boolean {
+        val address = webAddress(text) ?: return false
+        if (address !in pending.value) pending.value += address
+        return true
+    }
+
+    fun confirm(): Boolean {
+        val urls = pending.value
+        if (urls.isEmpty() || !add(urls)) return false
+        pending.value = emptyList()
+        return true
+    }
+
+    fun cancel() {
+        pending.value = emptyList()
+    }
 }

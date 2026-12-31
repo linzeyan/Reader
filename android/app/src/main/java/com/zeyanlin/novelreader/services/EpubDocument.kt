@@ -109,13 +109,12 @@ class EpubDocument(val title: String?, val author: String?, val items: List<Item
         /**
          * Null rather than throwing, so each caller decides what an unreadable document costs.
          * Namespaces off and prefixes stripped by hand, as iOS does: producers disagree about
-         * which prefix goes on what (`dc:title` or `title`, `epub:type`). External entities and
-         * DTDs resolve to nothing — XHTML routinely names the W3C's, and a file must not make
-         * the app fetch anything.
+         * which prefix goes on what (`dc:title` or `title`, `epub:type`). XHTML routinely names
+         * the W3C's DTD, hence [noExternalEntities].
          */
         private fun xml(text: String): Element? = runCatching {
             val builder = DocumentBuilderFactory.newInstance().newDocumentBuilder()
-            builder.setEntityResolver { _, _ -> InputSource(StringReader("")) }
+            builder.setEntityResolver(noExternalEntities)
             builder.setErrorHandler(null)
             builder.parse(InputSource(StringReader(text))).documentElement
         }.getOrNull()

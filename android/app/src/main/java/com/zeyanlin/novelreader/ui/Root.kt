@@ -1,6 +1,5 @@
 package com.zeyanlin.novelreader.ui
 
-import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
@@ -21,6 +20,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -56,6 +58,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -79,8 +83,10 @@ import com.zeyanlin.novelreader.data.HOME_SCREEN
 import com.zeyanlin.novelreader.data.HomeScreen
 import com.zeyanlin.novelreader.data.ShelfRow
 import com.zeyanlin.novelreader.data.recentReadingCount
+import com.zeyanlin.novelreader.network.WebFetcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import java.net.URI
 
 enum class Tab(val title: String) {
     RECENT("近期閱讀"),
@@ -263,7 +269,8 @@ fun Root() {
         ErrorBanner(app)
         FocusDark(app)
         // Over the black: the sheet is how a walled queue gets going again.
-        challenge?.let { ChallengeSheet(it, app.fetcher.webView, app::closeChallenge) }
+        challenge?.let { ChallengeSheet(it, app.fetcher, app::closeChallenge) }
+        SharedPagesAlert(app)
     }
     // Here, like the challenge sheet: a download queued from a book screen has to be answered
     // even once that screen is gone.
@@ -421,6 +428,45 @@ private fun WebViewHost(webView: WebView, modifier: Modifier) {
     )
 }
 
+/** The pages other apps shared, each shown whole before any of them is added. */
+@Composable
+private fun SharedPagesAlert(app: App) {
+    val urls by app.sharedPages.pending.collectAsState()
+    if (urls.isEmpty()) return
+    val p = LocalPalette.current
+    val additions by app.additions.collectAsState()
+    val busy = additions.any { it.state == App.Addition.State.WAITING || it.state == App.Addition.State.RUNNING }
+    // What a short window has left once the title and the two buttons are in it.
+    val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp().value.toInt() }
+    val room = (height - 270).coerceIn(64, 220)
+    Alert(
+        "加入書櫃？",
+        when {
+            busy -> "上一批還在加入，完成後就能按「加入」。"
+            urls.size == 1 -> "其他 App 分享了這個網址。"
+            else -> "其他 App 分享了 ${urls.size} 個網址。"
+        },
+        "加入", app::confirmShare, app.sharedPages::cancel,
+        confirmEnabled = !busy,
+        field = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = room.dp).clip(RoundedCornerShape(14.dp)).background(p.fill)
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                for (url in urls) {
+                    Column {
+                        runCatching { URI(url).host }.getOrNull()?.let {
+                            Text(it, style = Type.subheadline, fontWeight = FontWeight.SemiBold, color = p.label)
+                        }
+                        Text(url, style = Type.footnote, fontFamily = FontFamily.Monospace, color = p.secondary)
+                    }
+                }
+            }
+        },
+    )
+}
+
 /** Failures nobody else shows: red, at the top, gone after five seconds or a tap. */
 @Composable
 private fun ErrorBanner(app: App) {
@@ -448,13 +494,21 @@ private fun ErrorBanner(app: App) {
     }
 }
 
+/** The iOS `ChallengeSheet.site`: a bare host for https, and the whole address for anything else. */
+internal fun signInSite(current: String?, asked: String): String {
+    val shown = current?.takeUnless { it == "about:blank" } ?: asked
+    val uri = runCatching { URI(shown) }.getOrNull()
+    return if (uri?.scheme == "https") uri.host ?: shown else shown
+}
+
 /**
  * The iOS `ChallengeSheet`: the fetcher's own web view, handed to the reader to complete a
  * check that would not clear itself, or to sign in. Closing it never retries anything by itself.
  */
 @Composable
-private fun ChallengeSheet(challenge: App.Challenge, webView: WebView, onClose: () -> Unit) {
+private fun ChallengeSheet(challenge: App.Challenge, fetcher: WebFetcher, onClose: () -> Unit) {
     val p = LocalPalette.current
+    val current by fetcher.address.collectAsState()
     // A window of its own, not a layer of the app's: every other sheet (adding books, the
     // reader's settings) is a window over the app, and a wall met while one is up opened
     // underneath it, out of reach, while the row asked the reader to tap to sign in.
@@ -473,7 +527,7 @@ private fun ChallengeSheet(challenge: App.Challenge, webView: WebView, onClose: 
             )
             Column(Modifier.padding(horizontal = Margin + 4.dp)) {
                 Text(
-                    Uri.parse(challenge.url).host ?: challenge.url, style = Type.footnote, fontFamily = FontFamily.Monospace,
+                    signInSite(current, challenge.url), style = Type.footnote, fontFamily = FontFamily.Monospace,
                     color = p.secondary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                 )
                 Text(challenge.doing, style = Type.subheadline, color = p.label, modifier = Modifier.padding(top = 8.dp))
@@ -486,7 +540,7 @@ private fun ChallengeSheet(challenge: App.Challenge, webView: WebView, onClose: 
                     style = Type.subheadline, color = p.secondary, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
                 )
             }
-            WebViewHost(webView, Modifier.fillMaxSize())
+            WebViewHost(fetcher.webView, Modifier.fillMaxSize())
         }
     }
 }

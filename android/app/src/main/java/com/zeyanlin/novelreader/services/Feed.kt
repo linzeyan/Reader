@@ -6,7 +6,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.w3c.dom.Element
 import org.w3c.dom.Node
+import org.xml.sax.EntityResolver
+import org.xml.sax.InputSource
 import java.io.ByteArrayInputStream
+import java.io.StringReader
 import java.net.URL
 import java.security.MessageDigest
 import java.text.ParsePosition
@@ -20,6 +23,9 @@ import java.util.TimeZone
 import javax.xml.parsers.DocumentBuilderFactory
 
 internal fun String?.nonBlank(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
+
+/** External entities and DTDs resolve to nothing: a file must not make the app read or fetch anything. */
+internal val noExternalEntities = EntityResolver { _, _ -> InputSource(StringReader("")) }
 
 /**
  * A minimal read-only XML tree — the iOS `XMLTree`. Names and attribute keys lose their namespace
@@ -70,7 +76,10 @@ class XmlTree(val name: String, val attributes: Map<String, String>) {
             // A feed's DOCTYPE must not send the parser to the network for a DTD. Not every
             // platform parser knows the feature; Android's never loads one anyway.
             runCatching { factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
-            val document = factory.newDocumentBuilder().apply { setErrorHandler(Quiet) }.parse(ByteArrayInputStream(data))
+            val document = factory.newDocumentBuilder().apply {
+                setEntityResolver(noExternalEntities)
+                setErrorHandler(Quiet)
+            }.parse(ByteArrayInputStream(data))
             build(document.documentElement)
         } catch (e: Exception) {
             null

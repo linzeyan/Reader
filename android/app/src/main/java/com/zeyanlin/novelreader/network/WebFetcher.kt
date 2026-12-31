@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -81,6 +82,9 @@ class WebFetcher(context: Context) {
     /** The last page asked for, for the Referer; the web view's own URL is about:blank by then. */
     private var cameFrom: Uri? = null
 
+    /** Where [webView] is now, for whoever puts it in front of the reader. */
+    val address = MutableStateFlow<String?>(null)
+
     val webView: WebView = SiteWebView(context).apply {
         onRefusal = { waiter?.completeExceptionally(FetchError.NavigationFailed("網址無效")) }
         settings.javaScriptEnabled = true
@@ -90,6 +94,11 @@ class WebFetcher(context: Context) {
         webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 if ((url == BLANK) == waitingForBlank) committed = true
+            }
+
+            // Redirects, the page's own navigations and `history.pushState` all land here.
+            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                address.value = url
             }
 
             override fun onPageFinished(view: WebView, url: String) {

@@ -881,6 +881,7 @@ fun Alert(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     cancel: Boolean = true,
+    confirmEnabled: Boolean = true,
     /** A second, `.destructive` action under [confirm], in red. */
     destructive: String? = null,
     onDestructive: () -> Unit = {},
@@ -902,7 +903,7 @@ fun Alert(
             }
             Spacer(Modifier.height(18.dp))
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                AlertButton(confirm, Modifier.fillMaxWidth(), bold = true, onClick = onConfirm)
+                AlertButton(confirm, Modifier.fillMaxWidth(), bold = true, enabled = confirmEnabled, onClick = onConfirm)
                 if (destructive != null) AlertButton(destructive, Modifier.fillMaxWidth(), bold = false, color = p.red, onClick = onDestructive)
                 if (cancel) AlertButton("取消", Modifier.fillMaxWidth(), bold = false, onClick = onDismiss)
             }
@@ -911,15 +912,15 @@ fun Alert(
 }
 
 @Composable
-fun AlertButton(text: String, modifier: Modifier, bold: Boolean, color: Color? = null, onClick: () -> Unit) {
+fun AlertButton(text: String, modifier: Modifier, bold: Boolean, color: Color? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val p = LocalPalette.current
     Box(
         modifier.heightIn(min = 48.dp).clip(CircleShape).background(p.fill.copy(alpha = p.fill.alpha * 1.6f))
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+            .clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text, style = Type.body, color = color ?: if (bold) p.accent else p.label, textAlign = TextAlign.Center,
+            text, style = Type.body, color = if (!enabled) p.tertiary else color ?: if (bold) p.accent else p.label, textAlign = TextAlign.Center,
             fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
         )
     }

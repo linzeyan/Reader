@@ -22,6 +22,20 @@ class FeedParserTest {
 
     private fun date(iso: String) = OffsetDateTime.parse(iso).toInstant().toEpochMilli()
 
+    /** A feed is a stranger's file: naming one of the app's own in its DOCTYPE must read nothing. */
+    @Test
+    fun anExternalEntityBringsNothingIn() {
+        val secret = java.io.File.createTempFile("secret", ".txt").apply {
+            writeText("private")
+            deleteOnExit()
+        }
+        val feed = parse(
+            """<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY x SYSTEM "${secret.toURI()}">]>""" +
+                "<rss><channel><title>a&x;b</title></channel></rss>",
+        )
+        assertEquals("ab", feed.title)
+    }
+
     @Test
     fun rssReadsTheChannelAndItsItems() {
         val feed = parse(
