@@ -77,6 +77,7 @@ final class SearchService {
     }
 
     private func searchOnce(_ query: String, in rule: SiteRule, using fetcher: WebFetcher) async throws -> [SearchResult] {
+        try rule.requireWebAddresses()
         guard let search = rule.search else { throw ExtractorScript.BuildError.searchUnsupported }
         let extractor = try ExtractorScript.searchResults(rule)
 

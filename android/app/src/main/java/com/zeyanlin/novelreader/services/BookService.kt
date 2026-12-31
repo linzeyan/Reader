@@ -35,6 +35,7 @@ class BookService(private val fetcher: WebFetcher) {
     data class ChapterText(val title: String?, val paragraphs: List<String>)
 
     suspend fun info(rule: SiteRule, siteBookId: String): Info {
+        rule.requireWebAddresses()
         val payload = fetcher.fetch(
             rule.bookUrl(siteBookId), ExtractorScript.book(rule), ExtractorScript.BookPayload.serializer(),
             signIn = rule.signIn,
@@ -47,6 +48,7 @@ class BookService(private val fetcher: WebFetcher) {
     }
 
     suspend fun catalog(rule: SiteRule, siteBookId: String): List<CatalogEntry> {
+        rule.requireWebAddresses()
         val payload = fetcher.fetch(
             rule.catalogUrl(siteBookId), ExtractorScript.catalog(rule), ExtractorScript.CatalogPayload.serializer(),
             waitFor = rule.catalog.waitFor, signIn = rule.signIn,
@@ -75,6 +77,7 @@ class BookService(private val fetcher: WebFetcher) {
      * yields nothing fails the chapter, because half of one must not pass for a whole one.
      */
     suspend fun chapterImages(rule: SiteRule, url: String, siteChapterId: String): ExtractorScript.ComicImagesPayload {
+        rule.requireWebAddresses()
         val script = ExtractorScript.comicImages(rule)
         val ready = ExtractorScript.comicImagesReady(rule)
         return wholeChapter(url, siteChapterId, rule) { part ->
@@ -86,6 +89,7 @@ class BookService(private val fetcher: WebFetcher) {
     }
 
     private suspend fun fetchParagraphs(rule: SiteRule, url: String): ChapterText {
+        rule.requireWebAddresses()
         val payload = fetcher.fetch(
             url, ExtractorScript.chapter(rule), ExtractorScript.ChapterPayload.serializer(),
             waitFor = rule.chapter?.waitFor, signIn = rule.signIn,

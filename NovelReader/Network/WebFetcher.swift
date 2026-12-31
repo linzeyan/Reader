@@ -172,8 +172,13 @@ final class WebFetcher: NSObject {
         // `blockMediaIfNeeded` is the belt to this pair of braces.
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
-        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
+        let view = SiteWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
+        webView = view
         super.init()
+        view.onRefusal = { [weak self] in
+            guard let self, navigatingView === webView else { return }
+            fail(with: BookService.ServiceError.badURL)
+        }
         webView.navigationDelegate = self
         // Identify as mobile Safari so sites serve their phone layout, which is
         // lighter and has the selectors our rules are written against. Completed from
@@ -1081,5 +1086,18 @@ extension WebFetcher: WKNavigationDelegate {
         navigationContinuation?.resume(throwing: FetchError.navigationFailed(error.localizedDescription))
         navigationContinuation = nil
         navigatingView = nil
+    }
+}
+
+final class SiteWebView: WKWebView {
+    var onRefusal: (() -> Void)?
+
+    @discardableResult
+    override func load(_ request: URLRequest) -> WKNavigation? {
+        guard let scheme = request.url?.scheme?.lowercased(), ["http", "https", "about"].contains(scheme) else {
+            onRefusal?()
+            return nil
+        }
+        return super.load(request)
     }
 }

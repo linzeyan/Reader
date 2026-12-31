@@ -338,8 +338,9 @@ fun BackupScreen() {
         } else {
             ""
         }
+        val refused = o.refusedRules.joinToString("") { "\n\n$it" }
         Alert(
-            "還原完成", "還原了 ${o.books} 本書、${o.marks} 個標記、${o.rules} 個來源。$skipped", "完成",
+            "還原完成", "還原了 ${o.books} 本書、${o.marks} 個標記、${o.rules} 個來源。$skipped$refused", "完成",
             onConfirm = { outcome = null }, onDismiss = { outcome = null }, cancel = false,
         )
     }

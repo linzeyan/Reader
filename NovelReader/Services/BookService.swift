@@ -46,6 +46,7 @@ final class BookService {
     // MARK: - Book page
 
     func info(rule: SiteRule, siteBookId: String) async throws -> Info {
+        try rule.requireWebAddresses()
         guard let url = rule.bookURL(bookId: siteBookId) else { throw ServiceError.badURL }
         let script = try ExtractorScript.book(rule)
         let payload = try await fetcher.fetch(
@@ -67,6 +68,7 @@ final class BookService {
     /// Fetches the catalog and writes it over the book's chapter index.
     @discardableResult
     func refreshCatalog(rule: SiteRule, book: Book) async throws -> [Chapter] {
+        try rule.requireWebAddresses()
         guard let url = rule.catalogURL(bookId: book.siteBookId) else { throw ServiceError.badURL }
         let script = try ExtractorScript.catalog(rule)
         let payload = try await fetcher.fetch(
@@ -160,6 +162,7 @@ final class BookService {
     }
 
     private func fetchParagraphs(rule: SiteRule, chapter: Chapter) async throws -> [String] {
+        try rule.requireWebAddresses()
         guard let url = URL(string: chapter.url) else { throw ServiceError.badURL }
         let script = try ExtractorScript.chapter(rule)
         let payload = try await fetcher.fetch(
@@ -202,6 +205,7 @@ final class BookService {
     /// one extraction — the fetcher parks the page on `about:blank` the moment that
     /// returns, and the globals it was read from go with it.
     func chapterImageURLs(rule: SiteRule, chapter: Chapter) async throws -> [URL] {
+        try rule.requireWebAddresses()
         guard let url = URL(string: chapter.url) else { throw ServiceError.badURL }
         let script = try ExtractorScript.comicImages(rule)
         // Ready the moment the page list can be read: a chapter page is mostly ad images,

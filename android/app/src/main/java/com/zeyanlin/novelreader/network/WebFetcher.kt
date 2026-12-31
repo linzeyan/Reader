@@ -81,7 +81,8 @@ class WebFetcher(context: Context) {
     /** The last page asked for, for the Referer; the web view's own URL is about:blank by then. */
     private var cameFrom: Uri? = null
 
-    val webView: WebView = WebView(context).apply {
+    val webView: WebView = SiteWebView(context).apply {
+        onRefusal = { waiter?.completeExceptionally(FetchError.NavigationFailed("網址無效")) }
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         // These sites carry video ads; nothing this view reads is ever watched.
@@ -99,7 +100,7 @@ class WebFetcher(context: Context) {
             // document with ERR_UNKNOWN_URL_SCHEME mid-fetch; declining it, as a browser does,
             // leaves the page loading. Seen once on quanben5 during a live derivation.
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                request.url.scheme !in setOf("http", "https", "about")
+                request.url.scheme !in PAGE_SCHEMES
 
             // iOS's `fetch-block-media` rule. The playback flag keeps an ad video from playing;
             // this keeps it from downloading, out of the reader's data plan, for nobody to watch.
@@ -363,6 +364,22 @@ class WebFetcher(context: Context) {
         """.trimIndent()
     }
 }
+
+internal class SiteWebView(context: Context) : WebView(context) {
+    var onRefusal: () -> Unit = {}
+
+    override fun loadUrl(url: String) {
+        if (isPage(url)) super.loadUrl(url) else onRefusal()
+    }
+
+    override fun loadUrl(url: String, additionalHttpHeaders: Map<String, String>) {
+        if (isPage(url)) super.loadUrl(url, additionalHttpHeaders) else onRefusal()
+    }
+
+    private fun isPage(url: String) = url.substringBefore(':', "").lowercase() in PAGE_SCHEMES
+}
+
+private val PAGE_SCHEMES = setOf("http", "https", "about")
 
 /**
  * Whether a request is for audio or video — what iOS's `resource-type: media` rule names. Android

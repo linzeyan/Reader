@@ -86,10 +86,9 @@ class ComicPages(
         val headers = buildMap {
             put("User-Agent", userAgent())
             put("Referer", referer)
-            // The web view's jar, so a page behind the site's verification comes with it; per address, so no host gets another's.
-            CookieManager.getInstance().getCookie(url)?.let { put("Cookie", it) }
         }
-        val reply = withContext(Dispatchers.IO) { get(url, headers, timeoutMs) }
+        // The web view's jar, so a page behind the site's verification comes with it.
+        val reply = withContext(Dispatchers.IO) { get(url, headers, timeoutMs, CookieManager.getInstance()::getCookie) }
         if (reply.status !in 200..299) throw PageError("第 ${index + 1} 頁下載失敗（HTTP ${reply.status}）。")
         // A 200 that is not a picture: a hotlink stub, a login page, a WAF interstitial.
         return reply.body?.takeIf { ImageFormat.sniff(it) != null } ?: throw PageError("第 ${index + 1} 頁回傳的不是圖片。")

@@ -84,6 +84,7 @@ struct LibraryBackup: Codable {
         /// Imported books whose file is not on this device, so nothing was re-created.
         /// See `restore` for why they are skipped rather than resurrected as empty rows.
         var skippedImports = 0
+        var refusedRules: [String] = []
     }
 
     // MARK: - Capture
@@ -171,10 +172,13 @@ struct LibraryBackup: Codable {
             // One malformed rule must not take the restore down with it: the shelf, the
             // positions and the marks are what the reader came for, and a source they can
             // re-import by hand is the smallest loss in this file.
-            guard let data = try? JSONEncoder().encode(rule),
-                  (try? sites.importRule(data: data)) != nil
-            else { continue }
-            outcome.rules += 1
+            do {
+                _ = try sites.importRule(data: JSONEncoder().encode(rule))
+                outcome.rules += 1
+            } catch {
+                let reason = error.localizedDescription
+                outcome.refusedRules.append(String(localized: "rules.import.failure \(rule.name) \(reason)"))
+            }
         }
 
         settings?.apply(to: targets)

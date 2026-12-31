@@ -15,13 +15,25 @@ final class WebFetcherReadyTests: XCTestCase {
     private static let countLinks =
         "(function () { return { count: document.querySelectorAll('#list a').length }; })()"
 
+    private var server: PageServer!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        server = try PageServer()
+    }
+
+    override func tearDown() {
+        server.stop()
+        super.tearDown()
+    }
+
     func testAPageThatNeverFinishesLoadingIsReadOnceItsListIsThere() async throws {
         let stall = try StallingServer()
         defer { stall.stop() }
         let fetcher = WebFetcher()
         let host = HeadlessHost(webView: fetcher.webView)
         defer { host.tearDown() }
-        let catalog = Self.page("""
+        let catalog = page("""
         <img src="http://127.0.0.1:\(stall.port)/banner.jpg">
         <div id="list"><a href="/c/1">第一章</a><a href="/c/2">第二章</a></div>
         """)
@@ -56,7 +68,7 @@ final class WebFetcherReadyTests: XCTestCase {
         let host = HeadlessHost(webView: fetcher.webView)
         defer { host.tearDown() }
         let rule = try JSONDecoder().decode(SiteRule.self, from: Data(Self.comicRule.utf8))
-        let chapter = Self.page("""
+        let chapter = page("""
         <img src="http://127.0.0.1:\(stall.port)/ad.gif">
         <h1>第1話</h1>
         <script>var newImgs = ['https://img.test/1.jpg', 'https://img.test/2.jpg'];</script>
@@ -90,10 +102,8 @@ final class WebFetcherReadyTests: XCTestCase {
     }
     """
 
-    private static func page(_ body: String) -> URL {
-        let html = "<html><head><meta charset=\"utf-8\"></head><body>\(body)</body></html>"
-        let encoded = html.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        return URL(string: "data:text/html;charset=utf-8,\(encoded)")!
+    private func page(_ body: String) -> URL {
+        server.serve("<html><head><meta charset=\"utf-8\"></head><body>\(body)</body></html>")
     }
 }
 

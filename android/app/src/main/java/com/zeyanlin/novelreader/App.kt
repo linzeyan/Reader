@@ -199,11 +199,15 @@ class App : Application() {
         library.restore(plan.books, plan.bookmarks, plan.highlights)
         // One malformed rule must not take the restore down: the shelf and the marks are what
         // the reader came for, and a source can be imported again by hand.
-        val rules = withContext(Dispatchers.IO) {
-            plan.rules.count { rule -> runCatching { sites.import(SiteRule.json.encodeToString(SiteRule.serializer(), rule)) }.isSuccess }
+        val refused = mutableListOf<String>()
+        withContext(Dispatchers.IO) {
+            for (rule in plan.rules) {
+                runCatching { sites.import(SiteRule.json.encodeToString(SiteRule.serializer(), rule)) }
+                    .onFailure { refused += "${rule.name}：${describe(it)}" }
+            }
         }
         backup.settings?.apply(reader, ::setDownloadNetwork, reader.installedFaces, prefs)
-        return LibraryBackup.Outcome(plan.books.size, plan.bookmarks.size + plan.highlights.size, rules, plan.skippedImports)
+        return LibraryBackup.Outcome(plan.books.size, plan.bookmarks.size + plan.highlights.size, plan.rules.size - refused.size, plan.skippedImports, refused)
     }
 
     fun report(error: Throwable, doing: String) {

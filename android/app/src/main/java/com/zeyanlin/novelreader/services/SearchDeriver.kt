@@ -43,6 +43,7 @@ class SearchDeriver(private val fetcher: WebFetcher) {
     )
 
     suspend fun derive(rule: SiteRule, query: String): Derived {
+        rule.requireWebAddresses()
         var page = "https://${rule.host}/"
         var forms = fetcher.fetch(page, FORM_PROBE, FormsPayload.serializer())
         // One page and no further: where a site keeps its box off the homepage, it is a tap away.

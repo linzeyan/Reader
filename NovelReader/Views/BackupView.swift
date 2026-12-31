@@ -90,7 +90,7 @@ struct BackupView: View {
         if outcome.skippedImports > 0 {
             text += "\n\n" + String(localized: "backup.restored.skipped \(outcome.skippedImports)")
         }
-        return text
+        return ([text] + outcome.refusedRules).joined(separator: "\n\n")
     }
 }
 

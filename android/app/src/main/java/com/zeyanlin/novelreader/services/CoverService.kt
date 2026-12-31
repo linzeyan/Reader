@@ -100,10 +100,9 @@ class CoverService(
                 val headers = buildMap {
                     put("User-Agent", userAgent)
                     referer?.let { put("Referer", it) }
-                    CookieManager.getInstance().getCookie(address)?.let { put("Cookie", it) }
                 }
                 // A 200 that is not a picture: a hotlink stub, a login page, a WAF interstitial.
-                get(address, headers, TIMEOUT_MS).body?.takeIf { ImageFormat.sniff(it) != null }
+                get(address, headers, TIMEOUT_MS, CookieManager.getInstance()::getCookie).body?.takeIf { ImageFormat.sniff(it) != null }
             } catch (e: Exception) {
                 null
             }

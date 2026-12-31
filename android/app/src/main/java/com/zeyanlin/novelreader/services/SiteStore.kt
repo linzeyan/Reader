@@ -49,6 +49,7 @@ class SiteStore(private val directory: File) {
             else -> null
         }
         if (problem != null) throw ImportError("規則檔格式不正確：$problem")
+        rule.requireWebAddresses()
         directory.mkdirs()
         // Re-encoded rather than copied: what lands on disk is something this build reads back.
         val encoded = pretty.encodeToString(SiteRule.serializer(), rule)
@@ -124,4 +125,9 @@ class SiteStore(private val directory: File) {
             return sanitised.take(48) + "-" + digest
         }
     }
+}
+
+internal fun SiteRule.requireWebAddresses() {
+    val field = refusedAddress ?: return
+    throw SiteStore.ImportError("規則檔格式不正確：the \"$field\" address must be http or https")
 }

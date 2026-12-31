@@ -13,15 +13,27 @@ final class WebFetcherLateContentTests: XCTestCase {
     private struct Links: Decodable { let count: Int }
     private static let countLinks = "(function () { return { count: document.querySelectorAll('#list a').length }; })()"
 
+    private var server: PageServer!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        server = try PageServer()
+    }
+
+    override func tearDown() {
+        server.stop()
+        super.tearDown()
+    }
+
     /// A chapter list that lands a second after load.
-    private static let lateList = page("""
+    private static let lateList = """
     <div id="list"></div>
     <script>
       setTimeout(function () {
         document.getElementById('list').innerHTML = '<a href="/c/1">第一章</a><a href="/c/2">第二章</a>';
       }, 1000);
     </script>
-    """)
+    """
 
     /// Read without waiting, the list is not there yet — which is the whole reason
     /// `waitFor` exists — and waited for, it is.
@@ -30,11 +42,12 @@ final class WebFetcherLateContentTests: XCTestCase {
         let host = HeadlessHost(webView: fetcher.webView)
         defer { host.tearDown() }
 
-        let hurried = try await fetcher.fetch(Self.lateList, extracting: Self.countLinks, as: Links.self)
+        let lateList = page(Self.lateList)
+        let hurried = try await fetcher.fetch(lateList, extracting: Self.countLinks, as: Links.self)
         XCTAssertEqual(hurried.count, 0, "the fixture must be late, or this test proves nothing")
 
         let waited = try await fetcher.fetch(
-            Self.lateList, extracting: Self.countLinks, as: Links.self, waitingFor: "#list a"
+            lateList, extracting: Self.countLinks, as: Links.self, waitingFor: "#list a"
         )
         XCTAssertEqual(waited.count, 2)
     }
@@ -47,7 +60,7 @@ final class WebFetcherLateContentTests: XCTestCase {
         let host = HeadlessHost(webView: fetcher.webView)
         defer { host.tearDown() }
 
-        let empty = Self.page("<div id=\"list\"></div><p>沒有找到</p>")
+        let empty = page("<div id=\"list\"></div><p>沒有找到</p>")
         let read = try await fetcher.fetch(
             empty, extracting: Self.countLinks, as: Links.self, waitingFor: "#list a"
         )
@@ -63,7 +76,7 @@ final class WebFetcherLateContentTests: XCTestCase {
         let host = HeadlessHost(webView: fetcher.webView)
         defer { host.tearDown() }
 
-        let check = Self.page("""
+        let check = page("""
         <title>正在验证浏览器</title>
         <script src="/__gatekeeper_challenge/assets/0/challenge.js"></script>
         <p>请稍候，验证将自动完成。</p>
@@ -84,9 +97,7 @@ final class WebFetcherLateContentTests: XCTestCase {
         XCTAssertEqual(read.title, "詭舍2")
     }
 
-    private static func page(_ body: String) -> URL {
-        let html = "<html><head><meta charset=\"utf-8\"></head><body>\(body)</body></html>"
-        let encoded = html.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        return URL(string: "data:text/html;charset=utf-8,\(encoded)")!
+    private func page(_ body: String) -> URL {
+        server.serve("<html><head><meta charset=\"utf-8\"></head><body>\(body)</body></html>")
     }
 }

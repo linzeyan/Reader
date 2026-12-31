@@ -163,6 +163,14 @@ data class SiteRule(
 
     // URL building / parsing
 
+    val refusedAddress: String?
+        get() = listOf(
+            "urls.book" to urls.book, "urls.catalog" to urls.catalog, "urls.chapter" to urls.chapter,
+            "search.url" to search?.url, "signIn.url" to signIn?.url,
+        ).firstOrNull { (_, address) ->
+            address != null && listOf("http://", "https://").none { address.startsWith(it, ignoreCase = true) }
+        }?.first
+
     fun bookUrl(bookId: String): String = urls.book.replace("{bookId}", bookId)
 
     fun catalogUrl(bookId: String): String = urls.catalog.replace("{bookId}", bookId)

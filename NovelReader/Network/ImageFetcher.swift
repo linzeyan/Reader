@@ -100,7 +100,7 @@ final class ImageFetcher {
         // One place where a page is fetched; the window below only decides when.
         let fetch: @Sendable (Int) async throws -> Page = { index in
             do {
-                let bytes = try await Self.load(requests[index], page: index + 1, in: session)
+                let bytes = try await Self.load(requests[index], page: index + 1, cookies: cookies, in: session)
                 return Page(index: index, bytes: bytes, failure: nil)
             } catch is CancellationError {
                 // Out, not down: the whole chapter is being abandoned, and recording
@@ -163,7 +163,7 @@ final class ImageFetcher {
     func image(at url: URL, chapterPage: URL, page: Int, cookies: [HTTPCookie]) async throws -> Data {
         try await Self.load(
             Self.request(for: url, referer: chapterPage, cookies: cookies, timeout: Self.readTimeout),
-            page: page, in: session
+            page: page, cookies: cookies, in: session
         )
     }
 
@@ -201,7 +201,7 @@ final class ImageFetcher {
     /// to do anything about, and never was — see `CoverImage`.
     func cover(at url: URL, bookPage: URL?, cookies: [HTTPCookie]) async throws -> Data {
         try await Self.load(
-            Self.request(for: url, referer: bookPage, cookies: cookies), page: 1, in: session
+            Self.request(for: url, referer: bookPage, cookies: cookies), page: 1, cookies: cookies, in: session
         )
     }
 
@@ -240,7 +240,7 @@ final class ImageFetcher {
     /// Host-only cookies are matched against subdomains too, which is looser than
     /// the browser rule. The leak that costs something is cross-*site*, and this
     /// cannot produce one.
-    private static func cookieHeader(for url: URL, from jar: [HTTPCookie]) -> String? {
+    nonisolated fileprivate static func cookieHeader(for url: URL, from jar: [HTTPCookie]) -> String? {
         guard let host = url.host()?.lowercased() else { return nil }
         let secure = url.scheme?.lowercased() == "https"
         let path = url.path().isEmpty ? "/" : url.path()
@@ -261,12 +261,12 @@ final class ImageFetcher {
     /// `nonisolated` so the download runs where it was started — on the group's
     /// task, not back on the main actor holding a chapter's worth of bytes.
     nonisolated private static func load(
-        _ request: URLRequest, page: Int, in session: URLSession
+        _ request: URLRequest, page: Int, cookies: [HTTPCookie], in session: URLSession
     ) async throws -> Data {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await session.data(for: request, delegate: RedirectCookies(jar: cookies))
         } catch {
             // A cancelled URLSession task reports `URLError.cancelled`, but the
             // download queue tells "the user left" from "this chapter is broken" by
@@ -284,6 +284,24 @@ final class ImageFetcher {
         // learn what twelve bytes already say is a real cost on a phone.
         guard ImageFormat.isImage(data) else { throw ImageFetchError.notAnImage(page: page) }
         return data
+    }
+}
+
+private final class RedirectCookies: NSObject, URLSessionTaskDelegate {
+    private let jar: [HTTPCookie]
+
+    init(jar: [HTTPCookie]) {
+        self.jar = jar
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        var request = request
+        let cookies = request.url.flatMap { ImageFetcher.cookieHeader(for: $0, from: jar) }
+        request.setValue(cookies, forHTTPHeaderField: "Cookie")
+        return request
     }
 }
 

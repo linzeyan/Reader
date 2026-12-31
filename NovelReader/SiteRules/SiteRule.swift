@@ -543,6 +543,17 @@ struct SiteRule: Codable, Identifiable, Hashable {
 // MARK: - URL building / parsing
 
 extension SiteRule {
+    var refusedAddress: String? {
+        let addresses: [(field: String, address: String?)] = [
+            ("urls.book", urls.book), ("urls.catalog", urls.catalog), ("urls.chapter", urls.chapter),
+            ("search.url", search?.url), ("signIn.url", signIn?.url),
+        ]
+        return addresses.first { _, address in
+            guard let address = address?.lowercased() else { return false }
+            return !address.hasPrefix("http://") && !address.hasPrefix("https://")
+        }?.field
+    }
+
     func bookURL(bookId: String) -> URL? {
         URL(string: urls.book.replacingOccurrences(of: "{bookId}", with: bookId))
     }

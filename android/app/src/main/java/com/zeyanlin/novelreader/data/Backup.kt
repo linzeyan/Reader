@@ -208,7 +208,10 @@ data class LibraryBackup(
     }
 
     /** Counted, not described: "did that work" is owed an answer, and numbers are the honest one. */
-    data class Outcome(val books: Int = 0, val marks: Int = 0, val rules: Int = 0, val skippedImports: Int = 0)
+    data class Outcome(
+        val books: Int = 0, val marks: Int = 0, val rules: Int = 0, val skippedImports: Int = 0,
+        val refusedRules: List<String> = emptyList(),
+    )
 
     /** What restoring this file changes, decided before anything is written. */
     data class Plan(

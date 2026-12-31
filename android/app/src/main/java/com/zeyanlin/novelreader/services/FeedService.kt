@@ -343,7 +343,7 @@ internal class HttpReply(val landed: String, val status: Int, val etag: String?,
  * https, the commonest redirect a feed has, and the address it lands on is what a subscription is.
  * Never cached: a 200 rebuilt from a cache would hide the 304 the validators exist for.
  */
-internal fun get(address: String, headers: Map<String, String>, timeoutMs: Int): HttpReply {
+internal fun get(address: String, headers: Map<String, String>, timeoutMs: Int, cookies: (String) -> String? = { null }): HttpReply {
     var url = address
     repeat(MAX_REDIRECTS) {
         if (!FeedService.isWeb(url)) throw Refusal("這不是一個讀得到的網址。")
@@ -354,6 +354,7 @@ internal fun get(address: String, headers: Map<String, String>, timeoutMs: Int):
             connection.connectTimeout = timeoutMs
             connection.readTimeout = timeoutMs
             headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
+            cookies(url)?.let { connection.setRequestProperty("Cookie", it) }
             val status = connection.responseCode
             val location = connection.getHeaderField("Location")
             if (status in 300..399 && status != 304 && location != null) {

@@ -74,12 +74,14 @@ final class LibraryBackupTests: XCTestCase {
         )
     }
 
-    private func makeRule(name: String = "Demo") -> SiteRule {
+    private func makeRule(
+        name: String = "Demo", catalog: String = "https://demo.test/book/{bookId}/"
+    ) -> SiteRule {
         SiteRule(
             id: "demo", name: name, host: "demo.test",
             urls: .init(
                 book: "https://demo.test/book/{bookId}",
-                catalog: "https://demo.test/book/{bookId}/",
+                catalog: catalog,
                 chapter: "https://demo.test/txt/{bookId}/{chapterId}"
             ),
             idPatterns: .init(bookId: "/book/(\\d+)", chapterId: "/txt/\\d+/(\\d+)"),
@@ -185,6 +187,29 @@ final class LibraryBackupTests: XCTestCase {
 
         XCTAssertEqual(restored.sites.rule(id: "demo")?.name, "Demo")
         XCTAssertEqual(outcome.rules, 1)
+    }
+
+    /// A backup is as easy to be handed by a stranger as a rule file. One with an address that
+    /// would run as a script is left out, the rest of the file comes back, and the reader is told
+    /// which source is missing and why rather than left to count.
+    func test_regression_fb20261231a_aSourceThatCannotBeTakenIsLeftOutAndNamed() throws {
+        let source = try makeLibrary("source")
+        try seedBook(source)
+        let backup = try capture(source)
+        let hostile = LibraryBackup(
+            version: backup.version, createdAt: backup.createdAt, books: backup.books,
+            rules: [makeRule(catalog: "javascript://demo.test/%0Aalert(1)")], settings: backup.settings
+        )
+
+        let restored = try makeLibrary("restored")
+        let outcome = try restore(hostile, into: restored)
+
+        XCTAssertNil(restored.sites.rule(id: "demo"))
+        XCTAssertEqual(outcome.books, 1)
+        XCTAssertEqual(outcome.rules, 0)
+        XCTAssertEqual(outcome.refusedRules.count, 1)
+        let line = try XCTUnwrap(outcome.refusedRules.first)
+        XCTAssertTrue(line.contains("Demo") && line.contains("urls.catalog"), line)
     }
 
     /// A rule the reader has since updated is theirs, and the backup's copy is older by

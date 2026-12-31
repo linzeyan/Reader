@@ -26,14 +26,26 @@ final class ComicChapterPartsTests: XCTestCase {
     }
     """.utf8))
 
+    private var server: PageServer!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        server = try PageServer()
+    }
+
+    override func tearDown() {
+        server.stop()
+        super.tearDown()
+    }
+
     func testAChapterSplitOverPagesIsReadToItsEndAndNoFurther() async throws {
-        let nextChapter = Self.page(images: ["https://m1.comic.test/6/1.jpg"], as: "/c/6")
+        let nextChapter = page(images: ["https://m1.comic.test/6/1.jpg"], as: "/c/6")
         // Another mirror than the first page's, and it opens by repeating that page's end.
-        let second = Self.page(
+        let second = page(
             images: ["https://m2.comic.test/5/2.jpg", "https://m2.comic.test/5/3.jpg", "https://m2.comic.test/5/4.jpg"],
             as: "/c/5-2", next: nextChapter
         )
-        let first = Self.page(
+        let first = page(
             images: ["https://m1.comic.test/5/1.jpg", "https://m1.comic.test/5/2.jpg", "https://m1.comic.test/5/3.jpg"],
             as: "/c/5", next: second
         )
@@ -50,27 +62,27 @@ final class ComicChapterPartsTests: XCTestCase {
     /// different address for ever. Unbounded, one chapter kept asking its site for pages until
     /// the reader left. A single part served twice is not that, and the rest is still read.
     func test_regression_fb20261230c_linksThatGoInCirclesEndTheChapter() async throws {
-        let beyond = Self.page(images: ["https://m1.comic.test/5/9.jpg"], as: "/c/5-5")
-        let again = Self.page(images: ["https://m1.comic.test/5/2.jpg"], as: "/c/5-4", next: beyond)
-        let twice = Self.page(images: ["https://m1.comic.test/5/1.jpg"], as: "/c/5-3", next: again)
-        let last = Self.page(images: ["https://m1.comic.test/5/2.jpg"], as: "/c/5-2", next: twice)
-        let first = Self.page(images: ["https://m1.comic.test/5/1.jpg"], as: "/c/5", next: last)
+        let beyond = page(images: ["https://m1.comic.test/5/9.jpg"], as: "/c/5-5")
+        let again = page(images: ["https://m1.comic.test/5/2.jpg"], as: "/c/5-4", next: beyond)
+        let twice = page(images: ["https://m1.comic.test/5/1.jpg"], as: "/c/5-3", next: again)
+        let last = page(images: ["https://m1.comic.test/5/2.jpg"], as: "/c/5-2", next: twice)
+        let first = page(images: ["https://m1.comic.test/5/1.jpg"], as: "/c/5", next: last)
         let circling = try await read(first)
         XCTAssertEqual(
             circling.map(\.absoluteString), ["https://m1.comic.test/5/1.jpg", "https://m1.comic.test/5/2.jpg"],
             "two parts in a row with nothing new are the end of the chapter"
         )
 
-        let rest = Self.page(images: ["https://m1.comic.test/5/2.jpg"], as: "/c/5-3")
-        let copy = Self.page(images: ["https://m1.comic.test/5/1.jpg"], as: "/c/5-2", next: rest)
-        let whole = try await read(Self.page(images: ["https://m1.comic.test/5/1.jpg"], as: "/c/5", next: copy))
+        let rest = page(images: ["https://m1.comic.test/5/2.jpg"], as: "/c/5-3")
+        let copy = page(images: ["https://m1.comic.test/5/1.jpg"], as: "/c/5-2", next: rest)
+        let whole = try await read(page(images: ["https://m1.comic.test/5/1.jpg"], as: "/c/5", next: copy))
         XCTAssertEqual(whole, circling, "one part served twice must not cost the reader what follows it")
     }
 
     /// The download marks a chapter complete on whatever this returns.
     func testAPartThatCannotBeReadFailsTheWholeChapter() async throws {
-        let blank = Self.page(images: [], as: "/c/5-2")
-        let first = Self.page(images: ["https://m1.comic.test/5/1.jpg"], as: "/c/5", next: blank)
+        let blank = page(images: [], as: "/c/5-2")
+        let first = page(images: ["https://m1.comic.test/5/1.jpg"], as: "/c/5", next: blank)
 
         do {
             let urls = try await read(first)
@@ -80,7 +92,7 @@ final class ComicChapterPartsTests: XCTestCase {
 
     /// The addresses in the markup are placeholders until the site's script has run.
     func testTheAddressesAreReadAfterTheElementTheRuleWaitsFor() async throws {
-        let late = Self.page(
+        let late = page(
             images: ["https://dead.comic.test/5/1.jpg"], as: "/c/5",
             script: """
             setTimeout(function () {
@@ -114,15 +126,14 @@ final class ComicChapterPartsTests: XCTestCase {
         )
     }
 
-    /// `path` goes in the fragment: it is what `idPatterns.chapterId` reads off the link.
-    private static func page(images: [String], as path: String, next: URL? = nil, script: String? = nil) -> URL {
+    /// `path` is what `idPatterns.chapterId` reads off the link.
+    private func page(images: [String], as path: String, next: URL? = nil, script: String? = nil) -> URL {
         let html = """
         <html><body><div id="pics" class="\(script == nil ? "final" : "")">
         \(images.map { "<img data-src=\"\($0)\">" }.joined())</div>
         <a id="next" href="\(next?.absoluteString ?? "javascript:;")">下一頁</a>
         <script>\(script ?? "")</script></body></html>
         """
-        let encoded = html.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        return URL(string: "data:text/html;charset=utf-8,\(encoded)#\(path)")!
+        return server.serve(html, at: path)
     }
 }

@@ -42,6 +42,7 @@ final class SearchDeriver {
     }
 
     func derive(for rule: SiteRule, probe query: String) async throws -> Derived {
+        try rule.requireWebAddresses()
         guard let home = URL(string: "https://\(rule.host)/") else { throw DeriveError.badHost }
         var page = home
         var forms = try await fetcher.fetch(home, extracting: Self.formProbe, as: FormsPayload.self)

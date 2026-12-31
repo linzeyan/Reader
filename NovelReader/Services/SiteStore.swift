@@ -164,6 +164,7 @@ final class SiteStore {
         default:
             break
         }
+        try rule.requireWebAddresses()
         // A sign-in block names a page the app will show full screen, with a
         // keyboard in front of it, because the rule said the reader has to sign in.
         // Rule files travel between users, so that address has to belong to the
@@ -305,4 +306,11 @@ final class SiteStore {
         }
     }
     #endif
+}
+
+extension SiteRule {
+    func requireWebAddresses() throws {
+        guard let field = refusedAddress else { return }
+        throw SiteStore.ImportError.malformed("the \"\(field)\" address must be http or https")
+    }
 }

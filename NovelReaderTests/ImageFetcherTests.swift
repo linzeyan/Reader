@@ -78,6 +78,58 @@ final class ImageFetcherTests: XCTestCase {
         XCTAssertEqual(sent, "sessionid=abc123")
     }
 
+    /// The cookies are chosen for the address asked for, and the origin then has the last word on
+    /// which address that is. Any page a site can make redirect would have been a way to have the
+    /// reader's session posted to a host of somebody else's choosing.
+    func test_regression_fb20261231c_aRedirectToAnotherHostDoesNotCarryTheCookies() async throws {
+        let first = URL(string: "https://img.example.com/1.png")!
+        let second = URL(string: "https://cdn.elsewhere.example/1.png")!
+        let third = URL(string: "https://nowhere.example/1.png")!
+        StubOrigin.script.redirect(first, to: second)
+        StubOrigin.script.redirect(second, to: third)
+        StubOrigin.script.serve(third, body: png(page: 1))
+        let jar = [
+            cookie(named: "sessionid", value: "abc123", domain: "img.example.com"),
+            cookie(named: "edge", value: "1", domain: "cdn.elsewhere.example"),
+        ]
+
+        let bytes = try await ImageFetcher(session: session)
+            .cover(at: first, bookPage: chapterPage, cookies: jar)
+
+        XCTAssertEqual(bytes, png(page: 1))
+        let requests = StubOrigin.script.requests
+        XCTAssertEqual(requests.map(\.url), [first, second, third])
+        XCTAssertEqual(
+            requests.map { $0.value(forHTTPHeaderField: "Cookie") }, ["sessionid=abc123", "edge=1", nil],
+            "each host gets the cookies addressed to it and nobody else's"
+        )
+        XCTAssertEqual(
+            requests.map { $0.value(forHTTPHeaderField: "Referer") },
+            Array(repeating: chapterPage.absoluteString, count: 3)
+        )
+    }
+
+    /// A site's picture address often only leads to its own picture host, which asks for the same
+    /// session. That has to go on working.
+    func testARedirectWithinTheSiteKeepsTheSitesCookies() async throws {
+        let first = URL(string: "https://www.example.com/cover/1")!
+        let second = URL(string: "https://img.example.com/1.png")!
+        StubOrigin.script.redirect(first, to: second)
+        StubOrigin.script.serve(second, body: png(page: 1))
+
+        _ = try await ImageFetcher(session: session).chapterImages(
+            at: [first], chapterPage: chapterPage,
+            cookies: [cookie(named: "sessionid", value: "abc123", domain: ".example.com")]
+        )
+
+        let requests = StubOrigin.script.requests
+        XCTAssertEqual(requests.map(\.url), [first, second])
+        for request in requests {
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Cookie"), "sessionid=abc123")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Referer"), chapterPage.absoluteString)
+        }
+    }
+
     // MARK: - Order
 
     /// Page order *is* the chapter. Responses arrive in whatever order the network
@@ -274,6 +326,7 @@ private final class StubOrigin: URLProtocol {
             var contentType = "image/png"
             var body = Data()
             var delay: TimeInterval = 0
+            var location: URL?
         }
 
         private let lock = NSLock()
@@ -296,6 +349,11 @@ private final class StubOrigin: URLProtocol {
         ) {
             lock.lock(); defer { lock.unlock() }
             replies[url] = Reply(status: status, contentType: contentType, body: body, delay: delay)
+        }
+
+        func redirect(_ url: URL, to location: URL) {
+            lock.lock(); defer { lock.unlock() }
+            replies[url] = Reply(status: 302, location: location)
         }
 
         var requests: [URLRequest] {
@@ -343,6 +401,17 @@ private final class StubOrigin: URLProtocol {
         DispatchQueue.global().asyncAfter(deadline: .now() + reply.delay) { [weak self] in
             guard let self, self.settle(), let url = self.request.url else { return }
             Self.script.end()
+            if let location = reply.location {
+                // Every header goes along, as `URLSession` has it for a header set by hand.
+                var next = self.request
+                next.url = location
+                let moved = HTTPURLResponse(
+                    url: url, statusCode: reply.status, httpVersion: "HTTP/1.1",
+                    headerFields: ["Location": location.absoluteString]
+                )!
+                self.client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: moved)
+                return
+            }
             let response = HTTPURLResponse(
                 url: url, statusCode: reply.status, httpVersion: "HTTP/1.1",
                 headerFields: ["Content-Type": reply.contentType]

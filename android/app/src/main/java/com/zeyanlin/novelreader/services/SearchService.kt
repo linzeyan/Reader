@@ -83,6 +83,7 @@ class SearchService(private val fetcher: WebFetcher, private val makeHelper: (()
     }
 
     private suspend fun searchOnce(query: String, rule: SiteRule, fetcher: WebFetcher): List<SearchResult> {
+        rule.requireWebAddresses()
         val search = rule.search ?: throw ExtractorScript.SearchUnsupported()
         val extractor = ExtractorScript.searchResults(rule)
         val payload = when (search.method) {

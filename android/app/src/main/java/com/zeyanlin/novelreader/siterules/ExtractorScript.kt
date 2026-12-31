@@ -105,10 +105,11 @@ object ExtractorScript {
     private val helpers by lazy { template("helpers") }
 
     internal fun fill(name: String, vararg values: Pair<String, String>): String {
-        var script = template(name).replace("__HELPERS__", helpers)
-        for ((placeholder, value) in values) script = script.replace(placeholder, value)
-        return script
+        val known = mapOf("__HELPERS__" to helpers, *values)
+        return PLACEHOLDER.replace(template(name)) { known[it.value] ?: it.value }
     }
+
+    private val PLACEHOLDER = Regex("__[A-Z]+__")
 
     /** Java resources rather than Android assets, so plain JVM unit tests can read them too. */
     private fun template(name: String): String =
